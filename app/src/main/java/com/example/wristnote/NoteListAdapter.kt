@@ -18,12 +18,12 @@ import kotlin.math.abs
 sealed interface NoteListItem {
     val stableKey: String
     data class Header(val text: String) : NoteListItem { override val stableKey get() = "h_$text" }
-    data class Row(val note: Note, val isFirstToday: Boolean, val isLastInGroup: Boolean) : NoteListItem {
+    data class Row(val note: Note, val isFirstToday: Boolean, val isLastInGroup: Boolean, val isRecentlyEdited: Boolean) : NoteListItem {
         override val stableKey get() = "n_${note.id}"
     }
 }
 
-fun buildNoteItems(notes: List<Note>): List<NoteListItem> {
+fun buildNoteItems(notes: List<Note>, lastEditedId: Long): List<NoteListItem> {
     if (notes.isEmpty()) return emptyList()
     val sorted = notes.sortedByDescending { it.updatedAt }
     val grouped = sorted.groupBy { groupHeaderFor(it.updatedAt) }
@@ -31,7 +31,7 @@ fun buildNoteItems(notes: List<Note>): List<NoteListItem> {
     grouped.forEach { (header, list) ->
         out.add(NoteListItem.Header(header))
         list.forEachIndexed { i, n ->
-            out.add(NoteListItem.Row(n, header == "今天" && i == 0, i == list.lastIndex))
+            out.add(NoteListItem.Row(n, header == "今天" && i == 0, i == list.lastIndex, n.id == lastEditedId))
         }
     }
     return out
@@ -94,55 +94,51 @@ class NoteListAdapter(
         val iconDelete: ImageView = view.findViewById(R.id.noteDeleteIcon)
 
         private val density = view.resources.displayMetrics.density
-        private val revealWidth = 64f * density
+        private val revealWidth = 72f * density
 
         private var note: Note? = null
         private var downX = 0f
         private var downY = 0f
+        private var initialTranslation = 0f
+        private var isSwiped = false
         private var deleting = false
         private val handler = Handler(Looper.getMainLooper())
 
         init {
             card.setOnTouchListener { _, e -> onTouch(e) }
-            deleteLayer.setOnClickListener {
-                if (deleting) return@setOnClickListener
-                val n = note ?: return@setOnClickListener
-                deleting = true
-                // 【修复】不能直接用 view，必须用 itemView
-                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onDelete(n)
-            }
         }
 
         private fun onTouch(e: MotionEvent): Boolean {
             if (deleting) return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (card.translationX < 0f && e.x > card.width - revealWidth) {
-                        val n = note ?: return true
-                        deleting = true
-                        // 【修复】不能直接用 view，必须用 itemView
-                        itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        onDelete(n)
-                        return true
-                    }
-                    downX = e.x; downY = e.y
+                    downX = e.x
+                    downY = e.y
+                    initialTranslation = card.translationX
+                    isSwiped = false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - downX
                     val dy = e.y - downY
-                    if (abs(dy) > abs(dx) && abs(dy) > 12f) {
-                        card.parent?.requestDisallowInterceptTouchEvent(false)
-                        return false
-                    }
-                    if (dx < 0f) {
+                    
+                    if (!isSwiped && abs(dx) > 12f) {
+                        isSwiped = true
                         card.parent?.requestDisallowInterceptTouchEvent(true)
-                        card.translationX = dx.coerceIn(-revealWidth * 1.2f, 0f)
+                    }
+                    
+                    if (isSwiped) {
+                        if (abs(dy) > abs(dx) && abs(dy) > 15f && initialTranslation == 0f) {
+                            card.parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                        var newTranslation = initialTranslation + dx
+                        newTranslation = newTranslation.coerceIn(-revealWidth * 1.2f, 0f)
+                        card.translationX = newTranslation
                         return true
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (card.translationX < 0f) {
+                    if (isSwiped) {
                         if (card.translationX < -revealWidth / 2f) {
                             card.animate().translationX(-revealWidth).setDuration(120).start()
                             if (openedHolder !== this) {
@@ -154,9 +150,20 @@ class NoteListAdapter(
                         }
                         return true
                     }
-                    if (e.actionMasked == MotionEvent.ACTION_UP && abs(e.x - downX) < 10f && abs(e.y - downY) < 10f) {
-                        if (openedHolder != null) { closeSilently(); return true }
-                        note?.let(onEdit)
+                    
+                    if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
+                        if (initialTranslation < 0f && downX > card.width - revealWidth) {
+                            val n = note ?: return true
+                            deleting = true
+                            itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            onDelete(n)
+                        } else if (initialTranslation < 0f) {
+                            closeSilently()
+                        } else if (openedHolder != null) {
+                            openedHolder?.closeSilently()
+                        } else {
+                            note?.let(onEdit)
+                        }
                         return true
                     }
                 }
@@ -197,14 +204,32 @@ class NoteListAdapter(
             val timeText = smartDate(item.note.updatedAt, groupHeaderFor(item.note.updatedAt))
             meta.text = if (item.note.preview.isBlank()) timeText else "$timeText  ${item.note.preview}"
 
-            card.setBackgroundResource(if (item.isFirstToday) R.drawable.bg_note_card_highlight else R.drawable.bg_note_card_plain)
-            divider.visibility = if (!item.isFirstToday && !item.isLastInGroup) View.VISIBLE else View.GONE
+            val targetBgRes = if (item.isRecentlyEdited) R.drawable.bg_note_card_highlight else R.drawable.bg_note_card_plain
+            if (card.getTag(R.id.noteCard) != targetBgRes) {
+                card.setBackgroundResource(targetBgRes)
+                card.setTag(R.id.noteCard, targetBgRes)
+                if (!item.isRecentlyEdited) {
+                    card.alpha = 0.5f
+                    card.animate().alpha(1f).setDuration(200).start()
+                }
+            }
+
+            divider.visibility = View.GONE
+
+            val margin = (8 * density).toInt()
+            val topMargin = if (item.isFirstToday) (16 * density).toInt() else margin
 
             val lp = (card.layoutParams as? ViewGroup.MarginLayoutParams)
             if (lp != null) {
-                lp.topMargin = if (item.isFirstToday) (4 * density).toInt() else 0
-                lp.bottomMargin = if (item.isFirstToday) (4 * density).toInt() else 0
+                lp.topMargin = topMargin
+                lp.bottomMargin = margin
                 card.layoutParams = lp
+            }
+            val dlp = (deleteLayer.layoutParams as? ViewGroup.MarginLayoutParams)
+            if (dlp != null) {
+                dlp.topMargin = topMargin
+                dlp.bottomMargin = margin
+                deleteLayer.layoutParams = dlp
             }
         }
     }
