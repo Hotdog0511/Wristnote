@@ -41,6 +41,9 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private var selEnd = 0
     private var lastKeyTime = 0L
     private var pendingUndoBlock: Block? = null
+    
+    // 键盘重试计数器
+    private var kbRetryCount = 0
 
     private val dbExecutor = Executors.newSingleThreadExecutor()
     private val undoHandler = Handler(Looper.getMainLooper())
@@ -61,7 +64,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         undoText = findViewById(R.id.undoText)
         btnUndo = findViewById(R.id.btnUndo)
 
-        // 【维度五】边缘渐变遮罩
+        // 边缘渐变遮罩
         rv.isVerticalFadingEdgeEnabled = true
         rv.setFadingEdgeLength((40 * resources.displayMetrics.density).toInt())
 
@@ -79,10 +82,18 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
         setupActionBars()
         btnUndo.setOnClickListener { undoBlockDelete() }
-        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+
+        val isNewNote = data.size == 1 && data[0].content.isBlank()
+        
+        // 动态设置窗口软键盘模式
+        if (isNewNote) {
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        } else {
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
 
         // 新建笔记自动进入编辑并强制弹键盘
-        if (data.size == 1 && data[0].content.isBlank()) {
+        if (isNewNote) {
             rv.postDelayed({
                 val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
                 if (holder != null) {
@@ -91,11 +102,20 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                     mode = Mode.EDITING
                     adapter.editingBlockId = data[0].id
                     holder.enterEdit(0)
-                    adapter.notifyItemChanged(0)
+                    holder.bindStyle(adapter.blocks[0]) 
                     
+                    kbRetryCount = 0
                     showKeyboard()
                 }
-            }, 300)
+            }, 150)
+        }
+    }
+
+    // 窗口焦点监听：只要界面真正拿到焦点，且处于编辑态，强行弹键盘
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && mode == Mode.EDITING) {
+            showKeyboard()
         }
     }
 
@@ -122,7 +142,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         dbExecutor.shutdown()
     }
 
-    // ======== 维度二：侧键震动 + 维度三：无缝续写 ========
+    // 侧键接管
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == 289 || code == 290) {
@@ -170,7 +190,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val newPos = (cur + dir).coerceIn(0, et.text.length)
         et.setSelection(newPos)
         
-        // 【维度二】光标震动反馈
         if (newPos == 0 || newPos == et.text.length) {
             rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         } else {
@@ -214,7 +233,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         return rv.getChildAdapterPosition(child)
     }
 
-    // ======== 维度一：双击选中文字 ========
     override fun onTextDoubleTap(position: Int, x: Float, y: Float) {
         if (mode == Mode.EDITING || mode == Mode.BLOCK_MOVING) return
         if (mode == Mode.BLOCK_SELECTED) clearBlockSelection()
@@ -230,7 +248,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val line = layout.getLineForVertical(yIn.toInt().coerceAtLeast(0))
         val offset = layout.getOffsetForHorizontal(line, xIn.coerceAtLeast(0f))
 
-        // 计算词边界
         var s = offset.coerceIn(0, textStr.length)
         while (s > 0 && textStr[s - 1].isLetterOrDigit()) s--
         var e = offset.coerceIn(0, textStr.length)
@@ -248,7 +265,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         textBar.visibility = View.VISIBLE
     }
 
-    // ======== 维度三：长按直接弹键盘 ========
     override fun onTextLongPress(position: Int, x: Float, y: Float) {
         if (mode == Mode.BLOCK_MOVING) return
         if (mode == Mode.TEXT_SELECTED) clearTextSelection()
@@ -268,6 +284,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         h.bindStyle(b)
         
         hideBlockBar()
+        kbRetryCount = 0
         showKeyboard()
     }
 
@@ -283,7 +300,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         adapter.notifyItemChanged(position)
         showBlockBar() 
         
-        // 【维度四】动态菜单：空块禁止划线、移动
         val isBlank = b.content.isBlank()
         findViewById<Button>(R.id.btnBlockStrike).apply {
             text = if (b.isStruck) "取消划线" else "划线"
@@ -292,7 +308,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         findViewById<Button>(R.id.btnBlockMove).visibility = if (isBlank) View.GONE else View.VISIBLE
     }
 
-    // ======== 动画助手 ========
     private fun showBlockBar() {
         blockBar.visibility = View.VISIBLE
         blockBar.alpha = 0f
@@ -338,6 +353,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             adapter.editingBlockId = b.id
             holder.enterEdit(b.content.length)
             adapter.notifyItemChanged(pos)
+            kbRetryCount = 0
             showKeyboard()
         }
 
@@ -371,13 +387,26 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     }
 
     private fun showKeyboard() {
-        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
-        h.text.requestFocus() // 确保拿到焦点
-        
-        // 延迟 100ms 再弹，避开 View 刷新导致的焦点丢失（特别是刚新建笔记时）
+        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: run {
+            if (kbRetryCount < 10) {
+                kbRetryCount++
+                rv.postDelayed({ showKeyboard() }, 100)
+            }
+            return
+        }
+
+        h.text.requestFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+        // 标准弹起
+        imm.showSoftInput(h.text, InputMethodManager.SHOW_IMPLICIT)
+
+        // 终极保底：如果 100ms 后输入法还是没激活，强制弹起
         h.text.postDelayed({
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(h.text, InputMethodManager.SHOW_IMPLICIT)
+            if (!imm.isActive) {
+                imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+            }
+            kbRetryCount = 0
         }, 100)
     }
 
