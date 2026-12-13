@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/swipeContainer"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipChildren="true"
+    android:paddingStart="6dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="2dp">
+
+    <FrameLayout
+        android:id="@+id/blockContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_card"
+        android:paddingStart="6dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="2dp">
+
+        <EditText
+            android:id="@+id/blockText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@null"
+            android:cursorVisible="false"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:gravity="top|start"
+            android:inputType="textMultiLine|textCapSentences"
+            android:isScrollContainer="false"
+            android:lineSpacingExtra="2dp"
+            android:longClickable="false"
+            android:maxWidth="368dp"
+            android:paddingStart="10dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="10dp"
+            android:scrollHorizontally="false"
+            android:scrollbars="none"
+            android:textColor="#FFFFFF"
+            android:textIsSelectable="false"
+            android:textSize="15sp" />
+    </FrameLayout>
+</FrameLayout>
