@@ -1,4 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/apple_card_editing" />
+    <!-- 更深一点的卡片色 -->
+    <solid android:color="#1C1C1E" />
+    <!-- 类似截图中的细灰/蓝色边框 -->
+    <stroke android:width="1.5dp" android:color="#0A84FF" />
     <corners android:radius="16dp" />
 </shape>
