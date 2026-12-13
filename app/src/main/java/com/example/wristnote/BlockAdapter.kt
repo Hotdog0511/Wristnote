@@ -122,27 +122,25 @@ class BlockAdapter(
 
         fun enterEdit(cursor: Int) {
             val currentText = text.text.toString()
-            // 只有非空文本才补换行，防止新建空笔记时引发重绘丢失焦点
             if (currentText.isNotEmpty() && !currentText.endsWith("\n")) {
                 text.append("\n")
             }
             
             text.isFocusable = true
             text.isFocusableInTouchMode = true
-            text.isCursorVisible = true // 显示光标
-            text.setTextIsSelectable(false) // 关闭长按全选，确保光标正常闪烁
-            text.requestFocus()
+            text.isCursorVisible = true
+            text.setTextIsSelectable(false)
             
-            val targetCursor = if (cursor >= currentText.length) text.text.length else cursor
-            text.setSelection(targetCursor.coerceIn(0, text.text.length))
+            text.requestFocus()
+            text.setSelection(cursor.coerceIn(0, text.text.length))
             text.parent?.requestDisallowInterceptTouchEvent(true)
         }
 
         fun exitEdit() {
             text.isFocusable = false
             text.isFocusableInTouchMode = false
-            text.isCursorVisible = false // 隐藏光标
-            text.setTextIsSelectable(true) // 恢复浏览态的文字选中能力
+            text.isCursorVisible = false
+            text.setTextIsSelectable(true)
             text.clearFocus()
             text.setSelection(0)
         }
@@ -247,6 +245,18 @@ class BlockAdapter(
             if (b.id != editingBlockId) {
                 text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
                 exitEdit()
+            } else {
+                // 【核心修复】正在编辑的块，如果失去焦点，立刻强制抢回来
+                text.isFocusable = true
+                text.isFocusableInTouchMode = true
+                text.isCursorVisible = true
+                text.setTextIsSelectable(false)
+                if (!text.hasFocus()) {
+                    text.requestFocus()
+                    text.postDelayed({
+                        text.requestFocus()
+                    }, 50)
+                }
             }
             bindStyle(b)
         }
