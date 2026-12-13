@@ -81,8 +81,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
         val isNewNote = data.size == 1 && data[0].content.isBlank()
 
-        // 新建笔记时直接进入编辑态
         if (isNewNote) {
+            // 延迟 400ms，等 RecyclerView 完全绘制好
             rv.postDelayed({
                 val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
                 if (holder != null) {
@@ -91,18 +91,19 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                     mode = Mode.EDITING
                     adapter.editingBlockId = data[0].id
                     holder.enterEdit(0)
-                    holder.bindStyle(adapter.blocks[0]) 
-                    showKeyboard() // 触发弹窗，即使失败也有 onWindowFocusChanged 兜底
+                    adapter.notifyItemChanged(0) // 触发 bind，让 blockAdapter 去抢焦点
+                    showKeyboard() 
                 }
-            }, 150)
+            }, 400) 
         }
     }
 
-    // 【保底机制】只要窗口拿到焦点，如果在编辑态，强行弹键盘
+    // 【核心保底】每次窗口焦点回归，如果在编辑态，强制弹键盘
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && mode == Mode.EDITING) {
             val holder = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
+            holder.text.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showSoftInput(holder.text, InputMethodManager.SHOW_IMPLICIT)
         }
@@ -378,7 +379,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.showSoftInput(h.text, InputMethodManager.SHOW_IMPLICIT)
         
-        // 如果隐式失败，100ms 后强制拉起
+        // 隐式调用如果被吃，强制拉起
         h.text.postDelayed({
             if (!imm.isActive) {
                 imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
