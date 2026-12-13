@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.text.WordIterator
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -18,7 +17,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import java.text.BreakIterator
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
@@ -104,6 +102,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         dbExecutor.shutdown()
     }
 
+    // ======== 侧键 ========
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == 289 || code == 290) {
@@ -116,7 +115,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             }
             return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.dispatchKeyEvent(event) // 288 完全放行
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -186,6 +185,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         Toast.makeText(this, "已落地", Toast.LENGTH_SHORT).show()
     }
 
+    // ======== 文字双击 ========
     override fun onTextDoubleTap(position: Int, x: Float, y: Float) {
         if (mode == Mode.EDITING || mode == Mode.BLOCK_MOVING) return
         if (mode == Mode.BLOCK_SELECTED) clearBlockSelection()
@@ -194,16 +194,21 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val layout = et.layout ?: return
         val text = et.text.toString()
         if (text.isEmpty()) return
+        
         val xIn = x - et.totalPaddingLeft
         val yIn = y - et.totalPaddingTop
         val line = layout.getLineForVertical(yIn.toInt().coerceAtLeast(0))
         val offset = layout.getOffsetForHorizontal(line, xIn.coerceAtLeast(0f))
 
-        val wi = WordIterator(); wi.setCharSequence(text, 0, text.length)
-        var s = wi.getBeginning(offset); var e = wi.getEnd(offset)
-        if (s == BreakIterator.DONE || s < 0) s = offset
-        if (e == BreakIterator.DONE || e < 0) e = offset
-        if (e <= s) { s = offset; e = (offset + 1).coerceAtMost(text.length) }
+        // 替代隐藏 API WordIterator 的手写逻辑
+        var s = offset.coerceIn(0, text.length)
+        while (s > 0 && text[s - 1].isLetterOrDigit()) s--
+        var e = offset.coerceIn(0, text.length)
+        while (e < text.length && text[e].isLetterOrDigit()) e++
+        if (e <= s) {
+            s = offset.coerceIn(0, text.length)
+            e = (s + 1).coerceAtMost(text.length)
+        }
 
         val b = adapter.blocks[position]
         b._highlightRange = s until e
@@ -236,6 +241,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         Toast.makeText(this, "侧键移光标 · 轻点弹键盘", Toast.LENGTH_SHORT).show()
     }
 
+    // ======== 左滑块选中 ========
     override fun onBlockSwipeLeft(position: Int) {
         if (mode == Mode.EDITING || mode == Mode.BLOCK_MOVING) return
         val b = adapter.blocks[position]
@@ -250,6 +256,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         findViewById<Button>(R.id.btnBlockStrike).text = if (b.isStruck) "取消划线" else "划线"
     }
 
+    // ======== 操作条 ========
     private fun setupActionBars() {
         findViewById<Button>(R.id.btnCopy).setOnClickListener {
             val b = activeBlock ?: return@setOnClickListener
@@ -280,6 +287,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             val holder = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH
                 ?: return@setOnClickListener
 
+            // 只清视觉，不重置状态，避免 activePos 变 -1
             adapter.blocks[pos]._highlightRange = null
             textBar.visibility = View.GONE
 
