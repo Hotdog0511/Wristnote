@@ -29,6 +29,7 @@ class NoteListActivity : AppCompatActivity() {
 
     private var notes: MutableList<Note> = ArrayList()
     private var pendingUndo: Note? = null
+    private var lastEditedNoteId: Long = -1L
 
     private val dbExecutor = Executors.newSingleThreadExecutor()
     private val undoHandler = Handler(Looper.getMainLooper())
@@ -81,16 +82,28 @@ class NoteListActivity : AppCompatActivity() {
 
     private fun reloadNotes() {
         dbExecutor.execute {
-            val list = db.loadNotesActive().toMutableList()
+            val allNotes = db.loadNotesActive()
+            val validNotes = ArrayList<Note>()
+            
+            for (note in allNotes) {
+                val blocks = db.loadBlocks(note.id)
+                if (blocks.any { it.content.isNotBlank() }) {
+                    validNotes.add(note)
+                } else {
+                    db.deleteNoteAndBlocks(note.id)
+                }
+            }
+            
             runOnUiThread {
-                notes = list
-                adapter.submitList(buildNoteItems(notes))
+                notes = validNotes.toMutableList()
+                adapter.submitList(buildNoteItems(notes, lastEditedNoteId))
                 emptyState.visibility = if (notes.isEmpty()) View.VISIBLE else View.GONE
             }
         }
     }
 
     private fun openNote(noteId: Long) {
+        lastEditedNoteId = noteId
         startActivity(Intent(this, MainActivity::class.java).putExtra("noteId", noteId))
     }
 
@@ -104,7 +117,7 @@ class NoteListActivity : AppCompatActivity() {
 
     private fun performDelete(note: Note) {
         notes.removeAll { it.id == note.id }
-        adapter.submitList(buildNoteItems(notes))
+        adapter.submitList(buildNoteItems(notes, lastEditedNoteId))
         emptyState.visibility = if (notes.isEmpty()) View.VISIBLE else View.GONE
         dbExecutor.execute { db.softDeleteNote(note.id) }
         showUndo(note)
@@ -133,7 +146,7 @@ class NoteListActivity : AppCompatActivity() {
         dbExecutor.execute { db.restoreNote(n.id) }
         notes.add(n)
         notes.sortByDescending { it.updatedAt }
-        adapter.submitList(buildNoteItems(notes))
+        adapter.submitList(buildNoteItems(notes, lastEditedNoteId))
         emptyState.visibility = View.GONE
         pendingUndo = null
         hideUndo()
