@@ -41,9 +41,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private var selEnd = 0
     private var lastKeyTime = 0L
     private var pendingUndoBlock: Block? = null
-    
-    // 键盘重试计数器
-    private var kbRetryCount = 0
 
     private val dbExecutor = Executors.newSingleThreadExecutor()
     private val undoHandler = Handler(Looper.getMainLooper())
@@ -64,7 +61,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         undoText = findViewById(R.id.undoText)
         btnUndo = findViewById(R.id.btnUndo)
 
-        // 边缘渐变遮罩
         rv.isVerticalFadingEdgeEnabled = true
         rv.setFadingEdgeLength((40 * resources.displayMetrics.density).toInt())
 
@@ -84,15 +80,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         btnUndo.setOnClickListener { undoBlockDelete() }
 
         val isNewNote = data.size == 1 && data[0].content.isBlank()
-        
-        // 动态设置窗口软键盘模式
-        if (isNewNote) {
-            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        } else {
-            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
 
-        // 新建笔记自动进入编辑并强制弹键盘
+        // 新建笔记时直接进入编辑态
         if (isNewNote) {
             rv.postDelayed({
                 val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
@@ -103,19 +92,19 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                     adapter.editingBlockId = data[0].id
                     holder.enterEdit(0)
                     holder.bindStyle(adapter.blocks[0]) 
-                    
-                    kbRetryCount = 0
-                    showKeyboard()
+                    showKeyboard() // 触发弹窗，即使失败也有 onWindowFocusChanged 兜底
                 }
             }, 150)
         }
     }
 
-    // 窗口焦点监听：只要界面真正拿到焦点，且处于编辑态，强行弹键盘
+    // 【保底机制】只要窗口拿到焦点，如果在编辑态，强行弹键盘
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && mode == Mode.EDITING) {
-            showKeyboard()
+            val holder = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(holder.text, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
@@ -142,7 +131,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         dbExecutor.shutdown()
     }
 
-    // 侧键接管
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == 289 || code == 290) {
@@ -284,7 +272,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         h.bindStyle(b)
         
         hideBlockBar()
-        kbRetryCount = 0
         showKeyboard()
     }
 
@@ -353,7 +340,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             adapter.editingBlockId = b.id
             holder.enterEdit(b.content.length)
             adapter.notifyItemChanged(pos)
-            kbRetryCount = 0
             showKeyboard()
         }
 
@@ -387,26 +373,16 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     }
 
     private fun showKeyboard() {
-        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: run {
-            if (kbRetryCount < 10) {
-                kbRetryCount++
-                rv.postDelayed({ showKeyboard() }, 100)
-            }
-            return
-        }
-
+        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
         h.text.requestFocus()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-
-        // 标准弹起
         imm.showSoftInput(h.text, InputMethodManager.SHOW_IMPLICIT)
-
-        // 终极保底：如果 100ms 后输入法还是没激活，强制弹起
+        
+        // 如果隐式失败，100ms 后强制拉起
         h.text.postDelayed({
             if (!imm.isActive) {
                 imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
             }
-            kbRetryCount = 0
         }, 100)
     }
 
