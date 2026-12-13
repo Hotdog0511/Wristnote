@@ -48,7 +48,6 @@ class BlockAdapter(
         if (position !in blocks.indices) return
         blocks.removeAt(position)
         notifyItemRemoved(position)
-        // 【修复】防越界：防止删除最后一条时抛出 IndexOutOfBoundsException
         if (position < blocks.size) {
             notifyItemRangeChanged(position, blocks.size - position)
         }
@@ -115,7 +114,7 @@ class BlockAdapter(
         private val handler = Handler(Looper.getMainLooper())
 
         private val longPressRunnable = Runnable {
-            if (dragged) return@Runnable // 移动了就不触发长按
+            if (dragged) return@Runnable
             longPressFired = true
             val pos = bindingAdapterPosition
             if (pos == RecyclerView.NO_POSITION) return@Runnable
@@ -123,7 +122,19 @@ class BlockAdapter(
         }
 
         init {
-            text.setOnTouchListener { _, e -> handleTouch(e) }
+            text.setOnTouchListener { v, e ->
+                val pos = bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnTouchListener true
+                val curBlock = block ?: return@setOnTouchListener true
+
+                // 【核心修复】编辑态下，强制父级不要拦截事件，然后把事件交给原生处理
+                if (curBlock.id == editingBlockId) {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    return@setOnTouchListener false
+                }
+
+                handleTouch(e)
+            }
         }
 
         fun enterEdit(cursor: Int) {
@@ -137,34 +148,22 @@ class BlockAdapter(
             text.setTextIsSelectable(false)
             text.requestFocus()
             text.setSelection(cursor.coerceIn(0, text.text.length))
-            text.parent?.requestDisallowInterceptTouchEvent(true)
         }
 
         fun exitEdit() {
+            // 【核心修复】不要在这里 clearFocus()！否则列表刷新时会导致焦点强行丢失
             text.isFocusable = false
             text.isFocusableInTouchMode = false
             text.isCursorVisible = false
             text.setTextIsSelectable(true)
-            text.clearFocus()
             text.setSelection(0)
         }
 
         private fun handleTouch(e: MotionEvent): Boolean {
-            val pos = bindingAdapterPosition
-            if (pos == RecyclerView.NO_POSITION) return true
-            val curBlock = block ?: return true
-
-            // 【修复】编辑态下，直接放行触摸事件，让系统的原生光标、长按菜单、文本选择正常工作
-            if (curBlock.id == editingBlockId) {
-                text.parent?.requestDisallowInterceptTouchEvent(true)
-                return false
-            }
-
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y
                     leftSwipeReady = false; dragged = false; longPressFired = false
-                    // 【修复】长按时间从 400ms 延长到 600ms，防止手表上误触
                     handler.postDelayed(longPressRunnable, 600L)
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -191,7 +190,7 @@ class BlockAdapter(
                         container.animate().translationX(0f).setDuration(120).start()
                         if (leftSwipeReady) {
                             leftSwipeReady = false
-                            callbacks.onBlockSwipeLeft(pos)
+                            callbacks.onBlockSwipeLeft(bindingAdapterPosition)
                             return true
                         }
                         return true
@@ -199,7 +198,7 @@ class BlockAdapter(
                     if (!dragged && !longPressFired && e.actionMasked == MotionEvent.ACTION_UP) {
                         val now = SystemClock.uptimeMillis()
                         if (now - lastTap < 300L) {
-                            callbacks.onTextDoubleTap(pos, downX, downY)
+                            callbacks.onTextDoubleTap(bindingAdapterPosition, downX, downY)
                             lastTap = 0
                         } else {
                             lastTap = now
@@ -235,7 +234,6 @@ class BlockAdapter(
                 text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
                 exitEdit()
             } else {
-                // 正在编辑的块，确保状态正确
                 text.isFocusable = true
                 text.isFocusableInTouchMode = true
                 text.isCursorVisible = true
