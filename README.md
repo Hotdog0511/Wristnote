@@ -13,5 +13,5 @@
 #### 100% 纯网页端手搓，零本地 IDE 依赖。
 #### 由 GitHub Actions 云端驱动，直达你的手腕。
 
-*Only Wristnote can do.*
+*Only Wrist can do.*
 Version：1.4
