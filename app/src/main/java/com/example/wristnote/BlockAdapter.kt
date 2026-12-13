@@ -122,12 +122,15 @@ class BlockAdapter(
 
         fun enterEdit(cursor: Int) {
             val currentText = text.text.toString()
-            if (!currentText.endsWith("\n")) text.append("\n")
+            // 只有非空文本才补换行，防止新建空笔记时引发重绘丢失焦点
+            if (currentText.isNotEmpty() && !currentText.endsWith("\n")) {
+                text.append("\n")
+            }
             
             text.isFocusable = true
             text.isFocusableInTouchMode = true
-            text.isCursorVisible = true
-            text.setTextIsSelectable(false)
+            text.isCursorVisible = true // 显示光标
+            text.setTextIsSelectable(false) // 关闭长按全选，确保光标正常闪烁
             text.requestFocus()
             
             val targetCursor = if (cursor >= currentText.length) text.text.length else cursor
@@ -138,8 +141,8 @@ class BlockAdapter(
         fun exitEdit() {
             text.isFocusable = false
             text.isFocusableInTouchMode = false
-            text.isCursorVisible = false
-            text.setTextIsSelectable(true)
+            text.isCursorVisible = false // 隐藏光标
+            text.setTextIsSelectable(true) // 恢复浏览态的文字选中能力
             text.clearFocus()
             text.setSelection(0)
         }
