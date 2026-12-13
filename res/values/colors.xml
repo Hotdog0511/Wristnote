@@ -1,0 +1,12 @@
+<resources>
+    <color name="apple_black">#000000</color>
+    <color name="apple_card">#1C1C1E</color>
+    <color name="apple_card_selected">#3A3A3C</color>
+    <color name="apple_card_editing">#2C2C2E</color>
+    <color name="apple_red">#FF3B30</color>
+    <color name="apple_blue">#0A84FF</color>
+    <color name="apple_gray">#8E8E93</color>
+    <color name="apple_white">#FFFFFF</color>
+    <color name="apple_text_primary">#F2F2F7</color>
+    <color name="apple_divider">#2C2C2E</color>
+</resources>
