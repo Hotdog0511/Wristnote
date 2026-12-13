@@ -53,16 +53,12 @@ class WristnoteDbHelper(context: Context) :
             if (!hasNoteId) {
                 db.execSQL("ALTER TABLE blocks ADD COLUMN noteId INTEGER NOT NULL DEFAULT 0")
             }
-            val orphan = db.rawQuery(
-                "SELECT COUNT(*) FROM blocks WHERE noteId IS NULL OR noteId<=0", null
-            ).use { c -> c.moveToFirst(); c.getInt(0) }
+            val orphan = db.rawQuery("SELECT COUNT(*) FROM blocks WHERE noteId IS NULL OR noteId<=0", null).use { c -> c.moveToFirst(); c.getInt(0) }
             if (orphan > 0) {
                 val now = System.currentTimeMillis()
                 val cv = ContentValues().apply {
-                    put("title", "我的笔记")
-                    put("preview", "")
-                    put("createdAt", now)
-                    put("updatedAt", now)
+                    put("title", "我的笔记"); put("preview", "")
+                    put("createdAt", now); put("updatedAt", now)
                 }
                 val defId = db.insert("notes", null, cv)
                 db.execSQL("UPDATE blocks SET noteId=$defId WHERE noteId IS NULL OR noteId<=0")
@@ -85,16 +81,16 @@ class WristnoteDbHelper(context: Context) :
 
     fun loadNotesActive(): List<Note> {
         val list = ArrayList<Note>()
-        readableDatabase.rawQuery(
-            "SELECT * FROM notes WHERE isDeleted=0 ORDER BY updatedAt DESC", null
-        ).use { c -> while (c.moveToNext()) list.add(cursorToNote(c)) }
+        readableDatabase.rawQuery("SELECT * FROM notes WHERE isDeleted=0 ORDER BY updatedAt DESC", null).use { c -> 
+            while (c.moveToNext()) list.add(cursorToNote(c)) 
+        }
         return list
     }
 
     fun loadNote(id: Long): Note? {
-        readableDatabase.rawQuery(
-            "SELECT * FROM notes WHERE id=? AND isDeleted=0", arrayOf(id.toString())
-        ).use { c -> return if (c.moveToNext()) cursorToNote(c) else null }
+        readableDatabase.rawQuery("SELECT * FROM notes WHERE id=? AND isDeleted=0", arrayOf(id.toString())).use { c -> 
+            return if (c.moveToNext()) cursorToNote(c) else null 
+        }
     }
 
     fun createNote(title: String = "新笔记"): Long {
@@ -114,16 +110,12 @@ class WristnoteDbHelper(context: Context) :
     }
 
     fun softDeleteNote(id: Long) {
-        val cv = ContentValues().apply {
-            put("isDeleted", 1); put("deletedAt", System.currentTimeMillis())
-        }
+        val cv = ContentValues().apply { put("isDeleted", 1); put("deletedAt", System.currentTimeMillis()) }
         writableDatabase.update("notes", cv, "id=?", arrayOf(id.toString()))
     }
 
     fun restoreNote(id: Long) {
-        val cv = ContentValues().apply {
-            put("isDeleted", 0); putNull("deletedAt")
-        }
+        val cv = ContentValues().apply { put("isDeleted", 0); putNull("deletedAt") }
         writableDatabase.update("notes", cv, "id=?", arrayOf(id.toString()))
     }
 
@@ -143,10 +135,9 @@ class WristnoteDbHelper(context: Context) :
 
     fun loadBlocks(noteId: Long): List<Block> {
         val list = ArrayList<Block>()
-        readableDatabase.rawQuery(
-            "SELECT * FROM blocks WHERE noteId=? AND isDeleted=0 ORDER BY sortOrder ASC",
-            arrayOf(noteId.toString())
-        ).use { c -> while (c.moveToNext()) list.add(cursorToBlock(c)) }
+        readableDatabase.rawQuery("SELECT * FROM blocks WHERE noteId=? AND isDeleted=0 ORDER BY sortOrder ASC", arrayOf(noteId.toString())).use { c -> 
+            while (c.moveToNext()) list.add(cursorToBlock(c)) 
+        }
         return list
     }
 
@@ -162,24 +153,17 @@ class WristnoteDbHelper(context: Context) :
     }
 
     fun updateBlock(b: Block) {
-        val cv = ContentValues().apply {
-            put("content", b.content)
-            put("isStruck", if (b.isStruck) 1 else 0)
-        }
+        val cv = ContentValues().apply { put("content", b.content); put("isStruck", if (b.isStruck) 1 else 0) }
         writableDatabase.update("blocks", cv, "id=?", arrayOf(b.id))
     }
 
     fun softDeleteBlock(id: String) {
-        val cv = ContentValues().apply {
-            put("isDeleted", 1); put("deletedAt", System.currentTimeMillis())
-        }
+        val cv = ContentValues().apply { put("isDeleted", 1); put("deletedAt", System.currentTimeMillis()) }
         writableDatabase.update("blocks", cv, "id=?", arrayOf(id))
     }
 
     fun restoreBlock(id: String) {
-        val cv = ContentValues().apply {
-            put("isDeleted", 0); putNull("deletedAt")
-        }
+        val cv = ContentValues().apply { put("isDeleted", 0); putNull("deletedAt") }
         writableDatabase.update("blocks", cv, "id=?", arrayOf(id))
     }
 
