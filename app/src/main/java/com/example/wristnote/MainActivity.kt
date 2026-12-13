@@ -1,7 +1,5 @@
 package com.example.wristnote
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
@@ -11,9 +9,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -23,12 +19,11 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
-    private enum class Mode { BROWSE, TEXT_SELECTED, EDITING, BLOCK_SELECTED, BLOCK_MOVING }
+    private enum class Mode { BROWSE, BLOCK_SELECTED, BLOCK_MOVING }
 
     private lateinit var rv: RecyclerView
     private lateinit var adapter: BlockAdapter
     private lateinit var db: WristnoteDbHelper
-    private lateinit var textBar: View
     private lateinit var blockBar: View
     private lateinit var undoBar: View
     private lateinit var undoText: TextView
@@ -38,8 +33,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private var mode = Mode.BROWSE
     private var activeBlock: Block? = null
     private var activePos = -1
-    private var selStart = 0
-    private var selEnd = 0
     private var lastKeyTime = 0L
     private var pendingUndoBlock: Block? = null
 
@@ -56,7 +49,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
         setContentView(R.layout.activity_main)
         rv = findViewById(R.id.recyclerView)
-        textBar = findViewById(R.id.textActionBar)
         blockBar = findViewById(R.id.blockActionBar)
         undoBar = findViewById(R.id.undoBar)
         undoText = findViewById(R.id.undoText)
@@ -73,47 +65,39 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         if (data.isEmpty()) {
             db.insertBlock(Block(noteId = noteId, content = "", sortOrder = 0))
             data.addAll(db.loadBlocks(noteId))
+            // 新笔记直接弹出编辑
+            rv.postDelayed({ openEditDialog(0) }, 300)
         }
         adapter = BlockAdapter(data, this)
         rv.adapter = adapter
 
         setupActionBars()
         btnUndo.setOnClickListener { undoBlockDelete() }
-
-        val isNewNote = data.size == 1 && data[0].content.isBlank()
-
-        if (isNewNote) {
-            rv.postDelayed({
-                val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
-                if (holder != null) {
-                    activePos = 0
-                    activeBlock = adapter.blocks[0]
-                    mode = Mode.EDITING
-                    adapter.editingBlockId = data[0].id
-                    holder.enterEdit(0)
-                    forceShowKeyboard(holder.text)
-                }
-            }, 300)
-        }
-    }
-
-    // 核心修复：强制重启 InputConnection 并拉起键盘
-    private fun forceShowKeyboard(editText: EditText) {
-        editText.postDelayed({
-            if (!editText.isAttachedToWindow) return@postDelayed
-            editText.requestFocus()
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            
-            // 关键代码：通知系统输入法，之前的连接作废，重新连到这个 EditText 上
-            imm.restartInput(editText)
-            imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
-        }, 250)
     }
 
     private fun safeNotifyItemChanged(position: Int) {
         if (position in adapter.blocks.indices) {
             adapter.notifyItemChanged(position)
         }
+    }
+
+    // 弹出全屏编辑框
+    private fun openEditDialog(position: Int) {
+        if (position !in adapter.blocks.indices) return
+        val b = adapter.blocks[position]
+        EditBlockDialog(this, b.content) { newText ->
+            if (newText != b.content) {
+                b.content = newText
+                dbExecutor.execute { db.updateBlock(b) }
+                saveNoteMeta()
+            }
+            safeNotifyItemChanged(position)
+        }.show()
+    }
+
+    override fun onTextClick(position: Int) {
+        if (mode == Mode.BLOCK_MOVING) return
+        openEditDialog(position)
     }
 
     override fun onPause() {
@@ -159,7 +143,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                 rv.smoothScrollBy(0, -60)
                 rv.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
-            Mode.EDITING -> moveCursor(1)
             Mode.BLOCK_MOVING -> shiftActiveBlock(-1)
             else -> {}
         }
@@ -171,24 +154,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                 rv.smoothScrollBy(0, 60)
                 rv.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
-            Mode.EDITING -> moveCursor(-1)
             Mode.BLOCK_MOVING -> shiftActiveBlock(1)
             else -> {}
-        }
-    }
-
-    private fun moveCursor(dir: Int) {
-        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
-        val et = h.text
-        val cur = et.selectionStart
-        if (cur < 0) return
-        val newPos = (cur + dir).coerceIn(0, et.text.length)
-        et.setSelection(newPos)
-        
-        if (newPos == 0 || newPos == et.text.length) {
-            rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        } else {
-            rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
     }
 
@@ -206,17 +173,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN) {
             if (mode == Mode.BLOCK_MOVING) { confirmMove(); return true }
-            if (mode == Mode.EDITING) {
-                val pos = hitPosition(ev.x, ev.y)
-                if (pos != -1 && pos != activePos) { 
-                    rv.post { exitEditOrSelect() }
-                    return true 
-                }
-            }
-            if (mode == Mode.TEXT_SELECTED) {
-                val pos = hitPosition(ev.x, ev.y)
-                if (pos != -1 && pos != activePos) clearTextSelection()
-            }
             if (mode == Mode.BLOCK_SELECTED) {
                 val pos = hitPosition(ev.x, ev.y)
                 if (pos != -1 && pos != activePos) clearBlockSelection()
@@ -230,68 +186,11 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         return rv.getChildAdapterPosition(child)
     }
 
-    override fun onTextDoubleTap(position: Int, x: Float, y: Float) {
-        if (mode == Mode.EDITING || mode == Mode.BLOCK_MOVING) return
-        if (mode == Mode.BLOCK_SELECTED) clearBlockSelection()
-        
-        val h = rv.findViewHolderForAdapterPosition(position) as? BlockAdapter.VH ?: return
-        val et = h.text
-        val layout = et.layout ?: return
-        val textStr = et.text.toString()
-        if (textStr.isEmpty()) return
-        
-        val xIn = (x - et.totalPaddingLeft).coerceIn(0f, layout.width.toFloat())
-        val yIn = (y - et.totalPaddingTop).coerceIn(0f, layout.height.toFloat())
-        val line = layout.getLineForVertical(yIn.toInt())
-        val offset = layout.getOffsetForHorizontal(line, xIn)
-
-        var s = offset.coerceIn(0, textStr.length)
-        while (s > 0 && textStr[s - 1].isLetterOrDigit()) s--
-        var e = offset.coerceIn(0, textStr.length)
-        while (e < textStr.length && textStr[e].isLetterOrDigit()) e++
-        if (e <= s) { s = offset; e = (s + 1).coerceAtMost(textStr.length) }
-
-        val b = adapter.blocks[position]
-        activeBlock = b; activePos = position; selStart = s; selEnd = e
-        mode = Mode.TEXT_SELECTED
-        
-        et.setTextIsSelectable(true)
-        et.requestFocus()
-        et.setSelection(s, e)
-        
-        textBar.visibility = View.VISIBLE
-    }
-
-    override fun onTextLongPress(position: Int, x: Float, y: Float) {
-        if (mode == Mode.BLOCK_MOVING) return
-        if (mode == Mode.TEXT_SELECTED) clearTextSelection()
-        
-        val h = rv.findViewHolderForAdapterPosition(position) as? BlockAdapter.VH ?: return
-        val et = h.text
-        val layout = et.layout ?: return
-        
-        val xIn = (x - et.totalPaddingLeft).coerceIn(0f, layout.width.toFloat())
-        val yIn = (y - et.totalPaddingTop).coerceIn(0f, layout.height.toFloat())
-        val line = layout.getLineForVertical(yIn.toInt())
-        val cursor = layout.getOffsetForHorizontal(line, xIn)
-
-        val b = adapter.blocks[position]
-        activeBlock = b; activePos = position; mode = Mode.EDITING
-        adapter.editingBlockId = b.id
-        h.enterEdit(cursor)
-        h.bindStyle(b)
-        
-        hideBlockBar()
-        forceShowKeyboard(et)
-    }
-
     override fun onBlockSwipeLeft(position: Int) {
         if (mode == Mode.BLOCK_MOVING) return
-        if (mode == Mode.EDITING) exitEditOrSelect()
 
         val b = adapter.blocks[position]
         if (mode == Mode.BLOCK_SELECTED && activeBlock?.id == b.id) { clearBlockSelection(); return }
-        if (mode == Mode.TEXT_SELECTED) clearTextSelection()
         if (mode == Mode.BLOCK_SELECTED) clearBlockSelection()
 
         activeBlock = b; activePos = position; mode = Mode.BLOCK_SELECTED
@@ -321,16 +220,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     }
 
     private fun setupActionBars() {
-        findViewById<Button>(R.id.btnCopyText).setOnClickListener {
-            val b = activeBlock ?: return@setOnClickListener
-            if (selStart < selEnd) {
-                val txt = b.content.substring(selStart.coerceAtMost(b.content.length), selEnd.coerceAtMost(b.content.length))
-                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("wristnote", txt))
-                Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
-            }
-            clearTextSelection()
-        }
-
         findViewById<Button>(R.id.btnBlockStrike).setOnClickListener {
             val b = activeBlock ?: return@setOnClickListener
             b.isStruck = !b.isStruck
@@ -340,18 +229,10 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
 
         findViewById<Button>(R.id.btnBlockEdit).setOnClickListener {
-            val b = activeBlock ?: return@setOnClickListener
-            val pos = activePos
-            if (pos !in adapter.blocks.indices) return@setOnClickListener
-            val holder = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH ?: return@setOnClickListener
-
+            if (activePos !in adapter.blocks.indices) return@setOnClickListener
             hideBlockBar()
-            mode = Mode.EDITING
-            activeBlock = b; activePos = pos
-            adapter.selectedBlockId = null
-            adapter.editingBlockId = b.id
-            holder.enterEdit(b.content.length)
-            forceShowKeyboard(holder.text)
+            clearBlockSelection()
+            openEditDialog(activePos)
         }
 
         findViewById<Button>(R.id.btnBlockMove).setOnClickListener {
@@ -366,97 +247,11 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         findViewById<Button>(R.id.btnBlockDelete).setOnClickListener {
             val b = activeBlock ?: return@setOnClickListener
             val pos = activePos
-            val holder = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH
-            if (holder == null) {
-                adapter.removeBlock(pos)
-                dbExecutor.execute { db.softDeleteBlock(b.id) }
-                showUndo(b)
-            } else {
-                holder.animateOut {
-                    val cur = adapter.blocks.indexOfFirst { it.id == b.id }
-                    if (cur != -1) adapter.removeBlock(cur)
-                    dbExecutor.execute { db.softDeleteBlock(b.id) }
-                    showUndo(b)
-                }
-            }
+            adapter.removeBlock(pos)
+            dbExecutor.execute { db.softDeleteBlock(b.id) }
+            showUndo(b)
             clearBlockSelection()
         }
-    }
-
-    private fun exitEditOrSelect() {
-        val pos = activePos
-        if (pos !in adapter.blocks.indices) return
-        val b = adapter.blocks[pos]
-        
-        var textContent = b.content
-        val holder = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH
-        if (holder != null) {
-            textContent = holder.text.text.toString()
-            holder.exitEdit()
-        }
-        adapter.editingBlockId = null
-
-        textContent = textContent.replace("\r\n", "\n").trim('\n')
-
-        if (textContent.contains("\n")) {
-            splitBlockIfNeeded(pos, textContent)
-        } else {
-            if (b.content != textContent) {
-                b.content = textContent
-                dbExecutor.execute { db.updateBlock(b) }
-            }
-            safeNotifyItemChanged(pos)
-        }
-
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.hideSoftInputFromWindow(rv.windowToken, 0)
-        
-        mode = Mode.BROWSE; activeBlock = null; activePos = -1
-    }
-
-    private fun splitBlockIfNeeded(position: Int, text: String) {
-        val rawLines = text.split("\n")
-        val lines = mutableListOf<String>()
-        
-        for (line in rawLines) {
-            if (line.isBlank() && lines.isNotEmpty()) {
-                lines[lines.size - 1] = lines.last() + "\n"
-            } else if (line.isNotBlank() || lines.isEmpty()) {
-                lines.add(line)
-            }
-        }
-        
-        if (lines.isEmpty()) return
-        
-        val currentBlock = adapter.blocks[position]
-        currentBlock.content = lines.first()
-        dbExecutor.execute { db.updateBlock(currentBlock) }
-        safeNotifyItemChanged(position)
-
-        val newBlocks = mutableListOf<Block>()
-        for (i in 1 until lines.size) {
-            val b = Block(noteId = noteId, content = lines[i], sortOrder = currentBlock.sortOrder + i)
-            newBlocks.add(b)
-            dbExecutor.execute { db.insertBlock(b) }
-        }
-        
-        if (newBlocks.isNotEmpty()) {
-            adapter.blocks.addAll(position + 1, newBlocks)
-            adapter.notifyItemRangeInserted(position + 1, newBlocks.size)
-            adapter.blocks.forEachIndexed { idx, b -> b.sortOrder = idx }
-            dbExecutor.execute { db.updateBlockSortOrders(adapter.blocks) }
-        }
-    }
-
-    private fun clearTextSelection() {
-        val pos = activePos
-        if (pos in adapter.blocks.indices) {
-            val h = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH
-            h?.text?.setSelection(0)
-            safeNotifyItemChanged(pos)
-        }
-        textBar.visibility = View.GONE
-        mode = Mode.BROWSE; activeBlock = null; activePos = -1
     }
 
     private fun clearBlockSelection() {
@@ -510,8 +305,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         when (mode) {
-            Mode.EDITING -> exitEditOrSelect()
-            Mode.TEXT_SELECTED -> clearTextSelection()
             Mode.BLOCK_SELECTED -> clearBlockSelection()
             Mode.BLOCK_MOVING -> confirmMove()
             else -> super.onBackPressed()
