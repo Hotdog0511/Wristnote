@@ -127,7 +127,6 @@ class BlockAdapter(
                 if (pos == RecyclerView.NO_POSITION) return@setOnTouchListener true
                 val curBlock = block ?: return@setOnTouchListener true
 
-                // 【核心修复】编辑态下，强制父级不要拦截事件，然后把事件交给原生处理
                 if (curBlock.id == editingBlockId) {
                     v.parent?.requestDisallowInterceptTouchEvent(true)
                     return@setOnTouchListener false
@@ -151,7 +150,6 @@ class BlockAdapter(
         }
 
         fun exitEdit() {
-            // 【核心修复】不要在这里 clearFocus()！否则列表刷新时会导致焦点强行丢失
             text.isFocusable = false
             text.isFocusableInTouchMode = false
             text.isCursorVisible = false
