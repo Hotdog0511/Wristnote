@@ -4,10 +4,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
-import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.util.TypedValue
@@ -21,11 +19,6 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import kotlin.math.abs
 
-var Block._highlightRange: IntRange?
-    get() = _hl[id]
-    set(value) { if (value == null) _hl.remove(id) else _hl[id] = value }
-private val _hl = HashMap<String, IntRange>()
-
 class BlockAdapter(
     val blocks: MutableList<Block>,
     private val callbacks: Callbacks
@@ -38,7 +31,6 @@ class BlockAdapter(
     private val strikeRanges = HashMap<String, MutableList<IntRange>>()
 
     interface Callbacks {
-        fun onTextDoubleTap(position: Int, x: Float, y: Float)
         fun onTextLongPress(position: Int, x: Float, y: Float)
         fun onBlockSwipeLeft(position: Int)
     }
@@ -95,11 +87,6 @@ class BlockAdapter(
             val e = (r.last + 1).coerceIn(s, sp.length)
             if (e > s) sp.setSpan(StrikethroughSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        block._highlightRange?.let { hl ->
-            val s = hl.first.coerceIn(0, sp.length)
-            val e = (hl.last + 1).coerceIn(s, sp.length)
-            if (e > s) sp.setSpan(BackgroundColorSpan(0x553A3A3C), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
         return sp
     }
 
@@ -113,7 +100,6 @@ class BlockAdapter(
         private var block: Block? = null
         private var downX = 0f
         private var downY = 0f
-        private var lastTap = 0L
         private var leftSwipeReady = false
         private var dragged = false
         private var longPressFired = false
@@ -132,12 +118,27 @@ class BlockAdapter(
         }
 
         fun enterEdit(cursor: Int) {
+            val currentText = text.text.toString()
+            if (!currentText.endsWith("\n")) text.append("\n")
+            
             text.isFocusable = true
             text.isFocusableInTouchMode = true
             text.isCursorVisible = true
+            text.setTextIsSelectable(false)
             text.requestFocus()
-            text.setSelection(cursor.coerceIn(0, text.text.length))
+            
+            val targetCursor = if (cursor >= currentText.length) text.text.length else cursor
+            text.setSelection(targetCursor.coerceIn(0, text.text.length))
             text.parent?.requestDisallowInterceptTouchEvent(true)
+        }
+
+        fun exitEdit() {
+            text.isFocusable = false
+            text.isFocusableInTouchMode = false
+            text.isCursorVisible = false
+            text.setTextIsSelectable(true)
+            text.clearFocus()
+            text.setSelection(0)
         }
 
         private fun handleTouch(e: MotionEvent): Boolean {
@@ -147,7 +148,7 @@ class BlockAdapter(
 
             if (curBlock.id == editingBlockId) {
                 text.parent?.requestDisallowInterceptTouchEvent(true)
-                return false
+                return false 
             }
 
             when (e.actionMasked) {
@@ -162,6 +163,7 @@ class BlockAdapter(
                     if (abs(dy) > 30) handler.removeCallbacks(longPressRunnable)
                     if (longPressFired) return true
                     if (abs(dx) > 12) dragged = true
+                    
                     val canSwipe = selectedBlockId == null && movingBlockId == null && editingBlockId == null
                     if (canSwipe && abs(dy) < 60f) {
                         if (dx < 0f) {
@@ -184,24 +186,9 @@ class BlockAdapter(
                         }
                         return true
                     }
-                    if (!dragged && !longPressFired && e.actionMasked == MotionEvent.ACTION_UP) {
-                        val now = SystemClock.uptimeMillis()
-                        if (now - lastTap < 350L) {
-                            callbacks.onTextDoubleTap(pos, downX, downY); lastTap = 0
-                        } else lastTap = now
-                    }
                 }
             }
             return true
-        }
-
-        fun animateOut(onEnd: () -> Unit) {
-            if (deleting) return
-            deleting = true
-            handler.removeCallbacks(longPressRunnable)
-            val w = container.width.toFloat().coerceAtLeast(1f)
-            container.animate().translationX(-w).alpha(0f).setDuration(220)
-                .withEndAction(onEnd).start()
         }
 
         fun cancelPending() {
@@ -215,8 +202,12 @@ class BlockAdapter(
             deleting = false
             container.translationX = 0f
             container.alpha = 1f
+            
             if (b.id != editingBlockId) {
-                text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
+                if (text.text.toString() != b.content || strikeRanges[b.id] != null) {
+                    text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
+                }
+                exitEdit()
             }
             bindStyle(b)
         }
@@ -237,10 +228,6 @@ class BlockAdapter(
             text.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
             text.setTextColor(color)
             text.setTypeface(Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL))
-            val isEdit = b.id == editingBlockId
-            text.isFocusable = isEdit
-            text.isFocusableInTouchMode = isEdit
-            text.isCursorVisible = isEdit
         }
     }
 }
