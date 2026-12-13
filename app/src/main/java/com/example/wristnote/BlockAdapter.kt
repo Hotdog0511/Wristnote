@@ -131,6 +131,8 @@ class BlockAdapter(
             text.isCursorVisible = true
             text.setTextIsSelectable(false)
             
+            // 强抢焦点
+            text.clearFocus()
             text.requestFocus()
             text.setSelection(cursor.coerceIn(0, text.text.length))
             text.parent?.requestDisallowInterceptTouchEvent(true)
@@ -246,16 +248,13 @@ class BlockAdapter(
                 text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
                 exitEdit()
             } else {
-                // 【核心修复】正在编辑的块，如果失去焦点，立刻强制抢回来
+                // 如果是编辑态，强行拿焦点
                 text.isFocusable = true
                 text.isFocusableInTouchMode = true
                 text.isCursorVisible = true
                 text.setTextIsSelectable(false)
                 if (!text.hasFocus()) {
                     text.requestFocus()
-                    text.postDelayed({
-                        text.requestFocus()
-                    }, 50)
                 }
             }
             bindStyle(b)
