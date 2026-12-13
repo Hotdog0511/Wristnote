@@ -127,11 +127,40 @@ class BlockAdapter(
                 if (pos == RecyclerView.NO_POSITION) return@setOnTouchListener true
                 val curBlock = block ?: return@setOnTouchListener true
 
+                // 编辑态下的特殊处理
                 if (curBlock.id == editingBlockId) {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = e.x
+                            downY = e.y
+                            leftSwipeReady = false
+                            return@setOnTouchListener false // 放行给系统点亮光标
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = e.x - downX
+                            val dy = e.y - downY
+                            // 如果判定为向左滑动，拦截事件
+                            if (dx < -swipeThreshold && abs(dx) > abs(dy)) {
+                                leftSwipeReady = true
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                                return@setOnTouchListener true
+                            }
+                            return@setOnTouchListener false // 交还系统处理选区
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (leftSwipeReady) {
+                                leftSwipeReady = false
+                                callbacks.onBlockSwipeLeft(pos)
+                                return@setOnTouchListener true
+                            }
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                            return@setOnTouchListener false
+                        }
+                    }
                     return@setOnTouchListener false
                 }
 
+                // 非编辑态走原有逻辑
                 handleTouch(e)
             }
         }
