@@ -48,9 +48,14 @@ class BlockAdapter(
         if (position !in blocks.indices) return
         blocks.removeAt(position)
         notifyItemRemoved(position)
+        // 【修复】防越界：防止删除最后一条时抛出 IndexOutOfBoundsException
+        if (position < blocks.size) {
+            notifyItemRangeChanged(position, blocks.size - position)
+        }
     }
 
     fun moveBlock(from: Int, to: Int) {
+        if (from !in blocks.indices || to !in blocks.indices) return
         val b = blocks.removeAt(from)
         blocks.add(to, b)
         notifyItemMoved(from, to)
@@ -110,6 +115,7 @@ class BlockAdapter(
         private val handler = Handler(Looper.getMainLooper())
 
         private val longPressRunnable = Runnable {
+            if (dragged) return@Runnable // 移动了就不触发长按
             longPressFired = true
             val pos = bindingAdapterPosition
             if (pos == RecyclerView.NO_POSITION) return@Runnable
@@ -148,38 +154,23 @@ class BlockAdapter(
             if (pos == RecyclerView.NO_POSITION) return true
             val curBlock = block ?: return true
 
+            // 【修复】编辑态下，直接放行触摸事件，让系统的原生光标、长按菜单、文本选择正常工作
             if (curBlock.id == editingBlockId) {
                 text.parent?.requestDisallowInterceptTouchEvent(true)
-                if (e.actionMasked == MotionEvent.ACTION_UP) {
-                    if (longPressFired) {
-                        longPressFired = false
-                        return true
-                    }
-                    if (!text.isFocused) text.requestFocus()
-                    val layout = text.layout
-                    if (layout != null) {
-                        val xIn = e.x - text.totalPaddingLeft
-                        val yIn = e.y - text.totalPaddingTop
-                        val line = layout.getLineForVertical(yIn.toInt().coerceAtLeast(0))
-                        val offset = layout.getOffsetForHorizontal(line, xIn.coerceAtLeast(0f))
-                        text.setSelection(offset.coerceIn(0, text.text.length))
-                    }
-                    val imm = text.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                    imm.showSoftInput(text, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-                }
-                return true 
+                return false
             }
 
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y
                     leftSwipeReady = false; dragged = false; longPressFired = false
-                    handler.postDelayed(longPressRunnable, 400L)
+                    // 【修复】长按时间从 400ms 延长到 600ms，防止手表上误触
+                    handler.postDelayed(longPressRunnable, 600L)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - downX
                     val dy = e.y - downY
-                    if (abs(dy) > 30) handler.removeCallbacks(longPressRunnable)
+                    if (abs(dy) > 30 || abs(dx) > 30) handler.removeCallbacks(longPressRunnable)
                     if (longPressFired) return true
                     if (abs(dx) > 12) dragged = true
                     
@@ -243,6 +234,12 @@ class BlockAdapter(
             if (b.id != editingBlockId) {
                 text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
                 exitEdit()
+            } else {
+                // 正在编辑的块，确保状态正确
+                text.isFocusable = true
+                text.isFocusableInTouchMode = true
+                text.isCursorVisible = true
+                text.setTextIsSelectable(false)
             }
             bindStyle(b)
         }
