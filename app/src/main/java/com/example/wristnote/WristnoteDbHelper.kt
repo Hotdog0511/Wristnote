@@ -178,4 +178,10 @@ class WristnoteDbHelper(context: Context) :
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+
+    // 【1.4新增】清理空笔记
+    fun deleteNoteAndBlocks(noteId: Long) {
+        writableDatabase.delete("notes", "id=?", arrayOf(noteId.toString()))
+        writableDatabase.delete("blocks", "noteId=?", arrayOf(noteId.toString()))
+    }
 }
