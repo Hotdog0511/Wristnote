@@ -41,6 +41,10 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private var selEnd = 0
     private var lastKeyTime = 0L
     private var pendingUndoBlock: Block? = null
+    
+    // 键盘重试机制变量
+    private var kbRetryCount = 0
+    private val kbHandler = Handler(Looper.getMainLooper())
 
     private val dbExecutor = Executors.newSingleThreadExecutor()
     private val undoHandler = Handler(Looper.getMainLooper())
@@ -82,7 +86,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val isNewNote = data.size == 1 && data[0].content.isBlank()
 
         if (isNewNote) {
-            // 延迟 400ms，等 RecyclerView 完全绘制好
             rv.postDelayed({
                 val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
                 if (holder != null) {
@@ -91,14 +94,14 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                     mode = Mode.EDITING
                     adapter.editingBlockId = data[0].id
                     holder.enterEdit(0)
-                    adapter.notifyItemChanged(0) // 触发 bind，让 blockAdapter 去抢焦点
-                    showKeyboard() 
+                    adapter.notifyItemChanged(0) 
+                    kbRetryCount = 0
+                    startKbRetryLoop() 
                 }
             }, 400) 
         }
     }
 
-    // 【核心保底】每次窗口焦点回归，如果在编辑态，强制弹键盘
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && mode == Mode.EDITING) {
@@ -128,8 +131,26 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
     override fun onDestroy() {
         super.onDestroy()
+        kbHandler.removeCallbacksAndMessages(null)
         undoHandler.removeCallbacksAndMessages(null)
         dbExecutor.shutdown()
+    }
+
+    // 循环重试拉起键盘
+    private fun startKbRetryLoop() {
+        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
+        val et = h.text
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        
+        if (!imm.isActive && kbRetryCount < 10) {
+            et.requestFocus()
+            imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+            kbRetryCount++
+            kbHandler.postDelayed({ startKbRetryLoop() }, 100)
+        } else if (imm.isActive) {
+            imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
+            kbRetryCount = 0
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -273,7 +294,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         h.bindStyle(b)
         
         hideBlockBar()
-        showKeyboard()
+        kbRetryCount = 0
+        startKbRetryLoop()
     }
 
     override fun onBlockSwipeLeft(position: Int) {
@@ -341,7 +363,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             adapter.editingBlockId = b.id
             holder.enterEdit(b.content.length)
             adapter.notifyItemChanged(pos)
-            showKeyboard()
+            kbRetryCount = 0
+            startKbRetryLoop()
         }
 
         findViewById<Button>(R.id.btnBlockMove).setOnClickListener {
@@ -371,20 +394,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             }
             clearBlockSelection()
         }
-    }
-
-    private fun showKeyboard() {
-        val h = rv.findViewHolderForAdapterPosition(activePos) as? BlockAdapter.VH ?: return
-        h.text.requestFocus()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showSoftInput(h.text, InputMethodManager.SHOW_IMPLICIT)
-        
-        // 隐式调用如果被吃，强制拉起
-        h.text.postDelayed({
-            if (!imm.isActive) {
-                imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
-            }
-        }, 100)
     }
 
     private fun exitEditOrSelect() {
