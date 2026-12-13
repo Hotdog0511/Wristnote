@@ -1,178 +1,209 @@
 package com.example.wristnote
 
-import android.content.Intent
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
-import android.view.KeyEvent
+import android.view.HapticFeedbackConstants
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
-import android.widget.LinearLayout
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import java.util.concurrent.Executors
+import kotlin.math.abs
 
-class NoteListActivity : AppCompatActivity() {
+sealed interface NoteListItem {
+    val stableKey: String
+    data class Header(val text: String) : NoteListItem { override val stableKey get() = "h_$text" }
+    data class Row(val note: Note, val isFirstToday: Boolean, val isLastInGroup: Boolean) : NoteListItem {
+        override val stableKey get() = "n_${note.id}"
+    }
+}
 
-    private lateinit var rv: RecyclerView
-    private lateinit var adapter: NoteListAdapter
-    private lateinit var db: WristnoteDbHelper
-    private lateinit var emptyState: View
-    private lateinit var undoBar: LinearLayout
-    private lateinit var undoText: TextView
-    private lateinit var btnUndo: TextView
-    private lateinit var btnAdd: View
+fun buildNoteItems(notes: List<Note>): List<NoteListItem> {
+    if (notes.isEmpty()) return emptyList()
+    val sorted = notes.sortedByDescending { it.updatedAt }
+    val grouped = sorted.groupBy { groupHeaderFor(it.updatedAt) }
+    val out = ArrayList<NoteListItem>()
+    grouped.forEach { (header, list) ->
+        out.add(NoteListItem.Header(header))
+        list.forEachIndexed { i, n ->
+            out.add(NoteListItem.Row(n, header == "今天" && i == 0, i == list.lastIndex))
+        }
+    }
+    return out
+}
 
-    private var notes: MutableList<Note> = ArrayList()
-    private var pendingUndo: Note? = null
+class NoteListAdapter(
+    private val onDelete: (Note) -> Unit,
+    private val onEdit: (Note) -> Unit
+) : ListAdapter<NoteListItem, RecyclerView.ViewHolder>(DIFF) {
 
-    private val dbExecutor = Executors.newSingleThreadExecutor()
-    private val undoHandler = Handler(Looper.getMainLooper())
-    private val hideUndoRunnable = Runnable { hideUndo() }
+    var openedHolder: RowVH? = null
 
-    private var lastKeyTime = 0L
+    companion object {
+        private const val TYPE_HEADER = 0
+        private const val TYPE_ROW = 1
+        private val DIFF = object : DiffUtil.ItemCallback<NoteListItem>() {
+            override fun areItemsTheSame(a: NoteListItem, b: NoteListItem) = a.stableKey == b.stableKey
+            override fun areContentsTheSame(a: NoteListItem, b: NoteListItem) = a == b
+        }
+    }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_note_list)
+    override fun getItemViewType(position: Int) = when (getItem(position)) {
+        is NoteListItem.Header -> TYPE_HEADER
+        is NoteListItem.Row -> TYPE_ROW
+    }
 
-        db = WristnoteDbHelper(this)
-        rv = findViewById(R.id.noteRecycler)
-        emptyState = findViewById(R.id.emptyState)
-        undoBar = findViewById(R.id.noteUndoBar)
-        undoText = findViewById(R.id.noteUndoText)
-        btnUndo = findViewById(R.id.noteBtnUndo)
-        btnAdd = findViewById(R.id.btnAddNote)
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == TYPE_HEADER) HeaderVH(inflater.inflate(R.layout.item_note_header, parent, false))
+        else RowVH(inflater.inflate(R.layout.item_note, parent, false))
+    }
 
-        rv.layoutManager = LinearLayoutManager(this)
-        rv.itemAnimator = null
-        rv.setHasFixedSize(true)
-        adapter = NoteListAdapter(
-            onDelete = { note -> handleDelete(note) },
-            onEdit = { note -> openNote(note.id) }
-        )
-        rv.adapter = adapter
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val item = getItem(position)) {
+            is NoteListItem.Header -> (holder as HeaderVH).bind(item.text)
+            is NoteListItem.Row -> (holder as RowVH).bind(item, position)
+        }
+    }
 
-        btnAdd.setOnClickListener {
-            dbExecutor.execute {
-                val id = db.createNote()
-                runOnUiThread { openNote(id) }
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        super.onViewRecycled(holder)
+        if (holder is RowVH) {
+            holder.cancelPending()
+            if (openedHolder === holder) openedHolder = null
+        }
+    }
+
+    inner class HeaderVH(v: View) : RecyclerView.ViewHolder(v) {
+        private val tv: TextView = v.findViewById(R.id.headerText)
+        fun bind(text: String) { tv.text = text }
+    }
+
+    inner class RowVH(view: View) : RecyclerView.ViewHolder(view) {
+        val swipeContainer: FrameLayout = view.findViewById(R.id.noteSwipeContainer)
+        val card: FrameLayout = view.findViewById(R.id.noteCard)
+        val title: TextView = view.findViewById(R.id.noteTitle)
+        val meta: TextView = view.findViewById(R.id.noteMeta)
+        val divider: View = view.findViewById(R.id.noteDivider)
+        val deleteLayer: FrameLayout = view.findViewById(R.id.noteDeleteLayer)
+        val iconDelete: ImageView = view.findViewById(R.id.noteDeleteIcon)
+
+        private val density = view.resources.displayMetrics.density
+        private val revealWidth = 64f * density
+
+        private var note: Note? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var deleting = false
+        private val handler = Handler(Looper.getMainLooper())
+
+        init {
+            card.setOnTouchListener { _, e -> onTouch(e) }
+            deleteLayer.setOnClickListener {
+                if (deleting) return@setOnClickListener
+                val n = note ?: return@setOnClickListener
+                deleting = true
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onDelete(n)
             }
         }
 
-        btnUndo.setOnClickListener { undoDelete() }
-
-        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        reloadNotes()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        undoHandler.removeCallbacksAndMessages(null)
-        dbExecutor.shutdown()
-    }
-
-    private fun reloadNotes() {
-        dbExecutor.execute {
-            val list = db.loadNotesActive().toMutableList()
-            runOnUiThread {
-                notes = list
-                adapter.submitList(buildNoteItems(notes))
-                emptyState.visibility = if (notes.isEmpty()) View.VISIBLE else View.GONE
-            }
-        }
-    }
-
-    private fun openNote(noteId: Long) {
-        startActivity(Intent(this, MainActivity::class.java).putExtra("noteId", noteId))
-    }
-
-    private fun handleDelete(note: Note) {
-        val items = adapter.currentList
-        val idx = items.indexOfFirst { it is NoteListItem.Row && it.note.id == note.id }
-        if (idx == -1) {
-            performDelete(note); return
-        }
-        val holder = rv.findViewHolderForAdapterPosition(idx)
-        if (holder is NoteListAdapter.RowVH) {
-            holder.animateOut { performDelete(note) }
-        } else {
-            performDelete(note)
-        }
-    }
-
-    private fun performDelete(note: Note) {
-        notes.removeAll { it.id == note.id }
-        adapter.submitList(buildNoteItems(notes))
-        emptyState.visibility = if (notes.isEmpty()) View.VISIBLE else View.GONE
-        dbExecutor.execute { db.softDeleteNote(note.id) }
-        showUndo(note)
-    }
-
-    private fun showUndo(note: Note) {
-        pendingUndo = note
-        undoText.text = "已删除「${note.title.ifBlank { "无标题" }}」"
-        undoBar.visibility = View.VISIBLE
-        undoBar.alpha = 0f
-        undoBar.animate().alpha(1f).setDuration(150).start()
-        undoHandler.removeCallbacks(hideUndoRunnable)
-        undoHandler.postDelayed(hideUndoRunnable, 5000L)
-    }
-
-    private fun hideUndo() {
-        undoBar.animate().alpha(0f).setDuration(150).withEndAction {
-            undoBar.visibility = View.GONE
-            pendingUndo = null
-        }.start()
-    }
-
-    private fun undoDelete() {
-        val n = pendingUndo ?: return
-        undoHandler.removeCallbacks(hideUndoRunnable)
-        dbExecutor.execute { db.restoreNote(n.id) }
-        notes.add(n)
-        notes.sortByDescending { it.updatedAt }
-        adapter.submitList(buildNoteItems(notes))
-        emptyState.visibility = View.GONE
-        pendingUndo = null
-        hideUndo()
-        Toast.makeText(this, "已撤销", Toast.LENGTH_SHORT).show()
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val code = event.keyCode
-        if (code == 289 || code == 290) {
-            if (event.repeatCount != 0) return true
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                val now = SystemClock.uptimeMillis()
-                if (now - lastKeyTime < 80L) return true
-                lastKeyTime = now
-                rv.scrollBy(0, if (code == 289) -200 else 200)
+        private fun onTouch(e: MotionEvent): Boolean {
+            if (deleting) return true
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (card.translationX < 0f && e.x > card.width - revealWidth) {
+                        val n = note ?: return true
+                        deleting = true
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        onDelete(n)
+                        return true
+                    }
+                    downX = e.x; downY = e.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - downX
+                    val dy = e.y - downY
+                    if (abs(dy) > abs(dx) && abs(dy) > 12f) {
+                        card.parent?.requestDisallowInterceptTouchEvent(false)
+                        return false
+                    }
+                    if (dx < 0f) {
+                        card.parent?.requestDisallowInterceptTouchEvent(true)
+                        card.translationX = dx.coerceIn(-revealWidth * 1.2f, 0f)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (card.translationX < 0f) {
+                        if (card.translationX < -revealWidth / 2f) {
+                            card.animate().translationX(-revealWidth).setDuration(120).start()
+                            if (openedHolder !== this) {
+                                openedHolder?.closeSilently()
+                                openedHolder = this
+                            }
+                        } else {
+                            closeSilently()
+                        }
+                        return true
+                    }
+                    if (e.actionMasked == MotionEvent.ACTION_UP && abs(e.x - downX) < 10f && abs(e.y - downY) < 10f) {
+                        if (openedHolder != null) { closeSilently(); return true }
+                        note?.let(onEdit)
+                        return true
+                    }
+                }
             }
             return true
         }
-        return super.dispatchKeyEvent(event)
-    }
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.y < 30f) return true
-        return super.dispatchTouchEvent(ev)
-    }
+        fun closeSilently() {
+            if (deleting) return
+            card.animate().translationX(0f).setDuration(120).start()
+            if (openedHolder === this) openedHolder = null
+        }
 
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (undoBar.visibility == View.VISIBLE) {
-            hideUndo()
-        } else {
-            super.onBackPressed()
+        fun animateOut(onEnd: () -> Unit) {
+            if (deleting) return
+            deleting = true
+            handler.removeCallbacksAndMessages(null)
+            val w = swipeContainer.width.toFloat().coerceAtLeast(1f)
+            card.animate().translationX(-w).alpha(0f).setDuration(220).withEndAction(onEnd).start()
+            swipeContainer.animate().alpha(0f).setDuration(220).start()
+        }
+
+        fun cancelPending() {
+            handler.removeCallbacksAndMessages(null)
+            deleting = false
+            card.animate().cancel()
+            swipeContainer.animate().cancel()
+        }
+
+        fun bind(item: NoteListItem.Row, pos: Int) {
+            note = item.note
+            deleting = false
+            swipeContainer.alpha = 1f
+            if (openedHolder !== this) card.translationX = 0f
+            card.alpha = 1f
+
+            title.text = item.note.title.ifBlank { "无标题" }
+            val timeText = smartDate(item.note.updatedAt, groupHeaderFor(item.note.updatedAt))
+            meta.text = if (item.note.preview.isBlank()) timeText else "$timeText  ${item.note.preview}"
+
+            card.setBackgroundResource(if (item.isFirstToday) R.drawable.bg_note_card_highlight else R.drawable.bg_note_card_plain)
+            divider.visibility = if (!item.isFirstToday && !item.isLastInGroup) View.VISIBLE else View.GONE
+
+            val lp = (card.layoutParams as? ViewGroup.MarginLayoutParams)
+            if (lp != null) {
+                lp.topMargin = if (item.isFirstToday) (4 * density).toInt() else 0
+                lp.bottomMargin = if (item.isFirstToday) (4 * density).toInt() else 0
+                card.layoutParams = lp
+            }
         }
     }
 }
