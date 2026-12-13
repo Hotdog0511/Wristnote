@@ -19,6 +19,7 @@
             </intent-filter>
         </activity>
         
+        <!-- 【核心修复】声明系统级自动弹窗 -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
