@@ -127,25 +127,22 @@ class BlockAdapter(
                 if (pos == RecyclerView.NO_POSITION) return@setOnTouchListener true
                 val curBlock = block ?: return@setOnTouchListener true
 
-                // 编辑态下的特殊处理
                 if (curBlock.id == editingBlockId) {
                     when (e.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            downX = e.x
-                            downY = e.y
+                            downX = e.x; downY = e.y
                             leftSwipeReady = false
-                            return@setOnTouchListener false // 放行给系统点亮光标
+                            return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_MOVE -> {
                             val dx = e.x - downX
                             val dy = e.y - downY
-                            // 如果判定为向左滑动，拦截事件
                             if (dx < -swipeThreshold && abs(dx) > abs(dy)) {
                                 leftSwipeReady = true
                                 v.parent?.requestDisallowInterceptTouchEvent(true)
                                 return@setOnTouchListener true
                             }
-                            return@setOnTouchListener false // 交还系统处理选区
+                            return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             if (leftSwipeReady) {
@@ -160,7 +157,6 @@ class BlockAdapter(
                     return@setOnTouchListener false
                 }
 
-                // 非编辑态走原有逻辑
                 handleTouch(e)
             }
         }
@@ -265,6 +261,10 @@ class BlockAdapter(
                 text.isFocusableInTouchMode = true
                 text.isCursorVisible = true
                 text.setTextIsSelectable(false)
+                // 关键：不要重新 setText，只要 requestFocus 即可，防止打断 IME
+                if (!text.isFocused) {
+                    text.requestFocus()
+                }
             }
             bindStyle(b)
         }
