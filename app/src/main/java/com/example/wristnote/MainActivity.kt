@@ -61,8 +61,9 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         undoText = findViewById(R.id.undoText)
         btnUndo = findViewById(R.id.btnUndo)
 
-        rv.requiresFadingEdge = View.FADING_EDGE_VERTICAL
-        rv.fadingEdgeLength = (40 * resources.displayMetrics.density).toInt()
+        // 【修复】正确的渐隐边缘设置方法
+        rv.isVerticalFadingEdgeEnabled = true
+        rv.setFadingEdgeLength((40 * resources.displayMetrics.density).toInt())
 
         rv.layoutManager = LinearLayoutManager(this)
         rv.itemAnimator = null
