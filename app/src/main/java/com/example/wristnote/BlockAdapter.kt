@@ -170,6 +170,7 @@ class BlockAdapter(
             text.isFocusableInTouchMode = true
             text.isCursorVisible = true
             text.setTextIsSelectable(false)
+            text.isEnabled = true // 确保没有被禁用
             text.requestFocus()
             text.setSelection(cursor.coerceIn(0, text.text.length))
         }
@@ -257,11 +258,14 @@ class BlockAdapter(
                 text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
                 exitEdit()
             } else {
+                // 确保即使在滚动或者重绘时，也保持高度可编辑状态
                 text.isFocusable = true
                 text.isFocusableInTouchMode = true
                 text.isCursorVisible = true
-                text.setTextIsSelectable(false)
-                // 关键：不要重新 setText，只要 requestFocus 即可，防止打断 IME
+                text.setTextIsSelectable(false) 
+                text.isEnabled = true
+                text.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                
                 if (!text.isFocused) {
                     text.requestFocus()
                 }
