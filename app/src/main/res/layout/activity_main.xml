@@ -15,7 +15,7 @@
         android:paddingBottom="16dp"
         android:scrollbars="none" />
 
-    <!-- 文字操作条 -->
+    <!-- 极简文字操作条（只留复制） -->
     <LinearLayout
         android:id="@+id/textActionBar"
         android:layout_width="wrap_content"
@@ -30,49 +30,21 @@
         android:visibility="gone">
 
         <Button
-            android:id="@+id/btnCopy"
+            android:id="@+id/btnCopyText"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:background="@android:color/transparent"
             android:minWidth="0dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
             android:stateListAnimator="@null"
-            android:text="复制"
-            android:textAllCaps="false"
-            android:textColor="@color/apple_blue"
-            android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/btnTextStrike"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:background="@android:color/transparent"
-            android:minWidth="0dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:stateListAnimator="@null"
-            android:text="划线"
-            android:textAllCaps="false"
-            android:textColor="@color/apple_blue"
-            android:textSize="13sp" />
-
-        <Button
-            android:id="@+id/btnEdit"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:background="@android:color/transparent"
-            android:minWidth="0dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:stateListAnimator="@null"
-            android:text="编辑"
+            android:text="复制选中"
             android:textAllCaps="false"
             android:textColor="@color/apple_blue"
             android:textSize="13sp" />
     </LinearLayout>
 
-    <!-- 块操作条（4 按钮） -->
+    <!-- 块操作条 -->
     <LinearLayout
         android:id="@+id/blockActionBar"
         android:layout_width="wrap_content"
