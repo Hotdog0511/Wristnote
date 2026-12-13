@@ -17,14 +17,8 @@ import kotlin.math.abs
 
 sealed interface NoteListItem {
     val stableKey: String
-    data class Header(val text: String) : NoteListItem {
-        override val stableKey get() = "h_$text"
-    }
-    data class Row(
-        val note: Note,
-        val isFirstToday: Boolean,
-        val isLastInGroup: Boolean
-    ) : NoteListItem {
+    data class Header(val text: String) : NoteListItem { override val stableKey get() = "h_$text" }
+    data class Row(val note: Note, val isFirstToday: Boolean, val isLastInGroup: Boolean) : NoteListItem {
         override val stableKey get() = "n_${note.id}"
     }
 }
@@ -37,11 +31,7 @@ fun buildNoteItems(notes: List<Note>): List<NoteListItem> {
     grouped.forEach { (header, list) ->
         out.add(NoteListItem.Header(header))
         list.forEachIndexed { i, n ->
-            out.add(NoteListItem.Row(
-                note = n,
-                isFirstToday = header == "今天" && i == 0,
-                isLastInGroup = i == list.lastIndex
-            ))
+            out.add(NoteListItem.Row(n, header == "今天" && i == 0, i == list.lastIndex))
         }
     }
     return out
@@ -51,6 +41,8 @@ class NoteListAdapter(
     private val onDelete: (Note) -> Unit,
     private val onEdit: (Note) -> Unit
 ) : ListAdapter<NoteListItem, RecyclerView.ViewHolder>(DIFF) {
+
+    var openedHolder: RowVH? = null
 
     companion object {
         private const val TYPE_HEADER = 0
@@ -68,10 +60,8 @@ class NoteListAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_HEADER)
-            HeaderVH(inflater.inflate(R.layout.item_note_header, parent, false))
-        else
-            RowVH(inflater.inflate(R.layout.item_note, parent, false))
+        return if (viewType == TYPE_HEADER) HeaderVH(inflater.inflate(R.layout.item_note_header, parent, false))
+        else RowVH(inflater.inflate(R.layout.item_note, parent, false))
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
@@ -83,7 +73,10 @@ class NoteListAdapter(
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         super.onViewRecycled(holder)
-        if (holder is RowVH) holder.cancelPending()
+        if (holder is RowVH) {
+            holder.cancelPending()
+            if (openedHolder === holder) openedHolder = null
+        }
     }
 
     inner class HeaderVH(v: View) : RecyclerView.ViewHolder(v) {
@@ -124,6 +117,13 @@ class NoteListAdapter(
             if (deleting) return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (card.translationX < 0f && e.x > card.width - revealWidth) {
+                        val n = note ?: return true
+                        deleting = true
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        onDelete(n)
+                        return true
+                    }
                     downX = e.x; downY = e.y
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -143,12 +143,17 @@ class NoteListAdapter(
                     if (card.translationX < 0f) {
                         if (card.translationX < -revealWidth / 2f) {
                             card.animate().translationX(-revealWidth).setDuration(120).start()
+                            if (openedHolder !== this) {
+                                openedHolder?.closeSilently()
+                                openedHolder = this
+                            }
                         } else {
-                            card.animate().translationX(0f).setDuration(120).start()
+                            closeSilently()
                         }
                         return true
                     }
                     if (e.actionMasked == MotionEvent.ACTION_UP && abs(e.x - downX) < 10f && abs(e.y - downY) < 10f) {
+                        if (openedHolder != null) { closeSilently(); return true }
                         note?.let(onEdit)
                         return true
                     }
@@ -157,13 +162,18 @@ class NoteListAdapter(
             return true
         }
 
+        fun closeSilently() {
+            if (deleting) return
+            card.animate().translationX(0f).setDuration(120).start()
+            if (openedHolder === this) openedHolder = null
+        }
+
         fun animateOut(onEnd: () -> Unit) {
             if (deleting) return
             deleting = true
             handler.removeCallbacksAndMessages(null)
             val w = swipeContainer.width.toFloat().coerceAtLeast(1f)
-            card.animate().translationX(-w).alpha(0f).setDuration(220)
-                .withEndAction(onEnd).start()
+            card.animate().translationX(-w).alpha(0f).setDuration(220).withEndAction(onEnd).start()
             swipeContainer.animate().alpha(0f).setDuration(220).start()
         }
 
@@ -178,19 +188,15 @@ class NoteListAdapter(
             note = item.note
             deleting = false
             swipeContainer.alpha = 1f
-            card.translationX = 0f
+            if (openedHolder !== this) card.translationX = 0f
             card.alpha = 1f
 
             title.text = item.note.title.ifBlank { "无标题" }
             val timeText = smartDate(item.note.updatedAt, groupHeaderFor(item.note.updatedAt))
             meta.text = if (item.note.preview.isBlank()) timeText else "$timeText  ${item.note.preview}"
 
-            val cardBg = if (item.isFirstToday) R.drawable.bg_note_card_highlight
-                         else R.drawable.bg_note_card_plain
-            card.setBackgroundResource(cardBg)
-
-            divider.visibility = if (!item.isFirstToday && !item.isLastInGroup)
-                View.VISIBLE else View.GONE
+            card.setBackgroundResource(if (item.isFirstToday) R.drawable.bg_note_card_highlight else R.drawable.bg_note_card_plain)
+            divider.visibility = if (!item.isFirstToday && !item.isLastInGroup) View.VISIBLE else View.GONE
 
             val lp = (card.layoutParams as? ViewGroup.MarginLayoutParams)
             if (lp != null) {
