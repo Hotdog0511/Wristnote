@@ -6,6 +6,7 @@
         android:label="腕办"
         android:supportsRtl="true"
         android:theme="@style/Theme.Wristnote">
+        
         <activity
             android:name=".NoteListActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
@@ -17,11 +18,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:windowSoftInputMode="stateHidden|adjustResize" />
+            android:windowSoftInputMode="stateVisible|adjustResize" />
     </application>
 </manifest>
