@@ -191,6 +191,16 @@ class BlockAdapter(
             return true
         }
 
+        // 【补全代码】删除时的动画
+        fun animateOut(onEnd: () -> Unit) {
+            if (deleting) return
+            deleting = true
+            handler.removeCallbacks(longPressRunnable)
+            val w = container.width.toFloat().coerceAtLeast(1f)
+            container.animate().translationX(-w).alpha(0f).setDuration(220)
+                .withEndAction(onEnd).start()
+        }
+
         fun cancelPending() {
             handler.removeCallbacks(longPressRunnable)
             deleting = false
