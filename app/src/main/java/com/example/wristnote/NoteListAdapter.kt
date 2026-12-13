@@ -108,7 +108,8 @@ class NoteListAdapter(
                 if (deleting) return@setOnClickListener
                 val n = note ?: return@setOnClickListener
                 deleting = true
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                // 【修复】不能直接用 view，必须用 itemView
+                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 onDelete(n)
             }
         }
@@ -120,7 +121,8 @@ class NoteListAdapter(
                     if (card.translationX < 0f && e.x > card.width - revealWidth) {
                         val n = note ?: return true
                         deleting = true
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        // 【修复】不能直接用 view，必须用 itemView
+                        itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         onDelete(n)
                         return true
                     }
