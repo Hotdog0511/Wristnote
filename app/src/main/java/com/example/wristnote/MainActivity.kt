@@ -27,6 +27,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private lateinit var rv: RecyclerView
     private lateinit var adapter: BlockAdapter
     private lateinit var db: WristnoteDbHelper
+    
+    // UI 变量声明，与 XML 中的 ID 一一对应
     private lateinit var textBar: View
     private lateinit var blockBar: View
     private lateinit var undoBar: View
@@ -54,6 +56,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         if (db.loadNote(noteId) == null) { finish(); return }
 
         setContentView(R.layout.activity_main)
+        
+        // 全量 findViewById 绑定
         rv = findViewById(R.id.recyclerView)
         textBar = findViewById(R.id.textActionBar)
         blockBar = findViewById(R.id.blockActionBar)
@@ -96,15 +100,13 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
-    // 【核心修复】带有 isAttachedToWindow 守卫的安全弹窗机制
     private fun forceShowKeyboard(editText: android.widget.EditText) {
         if (!editText.isAttachedToWindow) {
             editText.post { forceShowKeyboard(editText) }
             return
         }
-        
         val focused = editText.requestFocus()
-        if (!focused) return // 如果连焦点都拿不到，说明还有父级在抢
+        if (!focused) return 
         
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         editText.post {
