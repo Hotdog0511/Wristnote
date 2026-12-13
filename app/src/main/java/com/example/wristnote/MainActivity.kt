@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -96,20 +97,14 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
-    private fun forceShowKeyboard(editText: android.widget.EditText) {
+    // 核心修复：稳定弹起键盘，绝不闪退
+    private fun forceShowKeyboard(editText: EditText) {
         editText.postDelayed({
             if (!editText.isAttachedToWindow) return@postDelayed
             editText.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
-            
-            // 手表端兜底：如果系统没响应，强制唤醒
-            editText.postDelayed({
-                if (!imm.isActive(editText)) {
-                    imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
-                }
-            }, 200)
-        }, 400)
+        }, 250)
     }
 
     private fun safeNotifyItemChanged(position: Int) {
@@ -118,9 +113,11 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
+    // 修复：千万不要在 onPause 里强行关闭键盘！
+    // 手表上系统键盘弹起会瞬间触发 Activity 的 onPause，此时如果关键盘，就会导致“弹起马上收回”
     override fun onPause() {
-        if (mode == Mode.EDITING || mode == Mode.TEXT_SELECTED) exitEditOrSelect()
         super.onPause()
+        // 仅仅保存数据，不改变 UI 状态，不碰键盘
         saveNoteMeta()
     }
 
@@ -211,15 +208,18 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             if (mode == Mode.BLOCK_MOVING) { confirmMove(); return true }
             if (mode == Mode.EDITING) {
                 val pos = hitPosition(ev.x, ev.y)
-                if (pos != activePos) { rv.post { exitEditOrSelect() }; return true }
+                if (pos != -1 && pos != activePos) { 
+                    rv.post { exitEditOrSelect() }
+                    return true 
+                }
             }
             if (mode == Mode.TEXT_SELECTED) {
                 val pos = hitPosition(ev.x, ev.y)
-                if (pos != activePos) clearTextSelection()
+                if (pos != -1 && pos != activePos) clearTextSelection()
             }
             if (mode == Mode.BLOCK_SELECTED) {
                 val pos = hitPosition(ev.x, ev.y)
-                if (pos != activePos) clearBlockSelection()
+                if (pos != -1 && pos != activePos) clearBlockSelection()
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -288,7 +288,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     override fun onBlockSwipeLeft(position: Int) {
         if (mode == Mode.BLOCK_MOVING) return
         
-        // 修复：如果在编辑态左滑，先自动保存退出编辑
         if (mode == Mode.EDITING) {
             exitEditOrSelect()
         }
