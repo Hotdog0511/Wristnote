@@ -61,10 +61,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         undoText = findViewById(R.id.undoText)
         btnUndo = findViewById(R.id.btnUndo)
 
-        // 【修复】确保窗口能拿到焦点
-        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-
         rv.isVerticalFadingEdgeEnabled = true
         rv.setFadingEdgeLength((40 * resources.displayMetrics.density).toInt())
 
@@ -86,7 +82,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val isNewNote = data.size == 1 && data[0].content.isBlank()
 
         if (isNewNote) {
-            // 延迟等待渲染完成，然后再申请焦点和键盘
             rv.postDelayed({
                 val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
                 if (holder != null) {
@@ -97,13 +92,20 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                     holder.enterEdit(0)
                     forceShowKeyboard(holder.text)
                 }
-            }, 400)
+            }, 300)
         }
     }
 
-    // 真正稳定弹出键盘的方法
+    // 【核心修复】带有 isAttachedToWindow 守卫的安全弹窗机制
     private fun forceShowKeyboard(editText: android.widget.EditText) {
-        editText.requestFocus()
+        if (!editText.isAttachedToWindow) {
+            editText.post { forceShowKeyboard(editText) }
+            return
+        }
+        
+        val focused = editText.requestFocus()
+        if (!focused) return // 如果连焦点都拿不到，说明还有父级在抢
+        
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         editText.post {
             imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
@@ -206,8 +208,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN) {
-            // 【修复】移除了原来硬编码的 ev.y < 30f，防止误吃顶部第一条笔记的点击
-            
             if (mode == Mode.BLOCK_MOVING) { confirmMove(); return true }
             if (mode == Mode.EDITING) {
                 val pos = hitPosition(ev.x, ev.y)
@@ -240,7 +240,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val textStr = et.text.toString()
         if (textStr.isEmpty()) return
         
-        // 【修复】通过 coerceIn 防御坐标系越界
         val xIn = (x - et.totalPaddingLeft).coerceIn(0f, layout.width.toFloat())
         val yIn = (y - et.totalPaddingTop).coerceIn(0f, layout.height.toFloat())
         val line = layout.getLineForVertical(yIn.toInt())
@@ -271,7 +270,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val et = h.text
         val layout = et.layout ?: return
         
-        // 【修复】通过 coerceIn 防御坐标系越界
         val xIn = (x - et.totalPaddingLeft).coerceIn(0f, layout.width.toFloat())
         val yIn = (y - et.totalPaddingTop).coerceIn(0f, layout.height.toFloat())
         val line = layout.getLineForVertical(yIn.toInt())
@@ -453,7 +451,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         if (pos in adapter.blocks.indices) {
             val h = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH
             h?.text?.setSelection(0)
-            h?.text?.clearFocus()
             safeNotifyItemChanged(pos)
         }
         textBar.visibility = View.GONE
