@@ -7,7 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.text.method.WordIterator
+import android.text.WordIterator
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
