@@ -27,8 +27,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private lateinit var rv: RecyclerView
     private lateinit var adapter: BlockAdapter
     private lateinit var db: WristnoteDbHelper
-    
-    // UI 变量声明，与 XML 中的 ID 一一对应
     private lateinit var textBar: View
     private lateinit var blockBar: View
     private lateinit var undoBar: View
@@ -56,8 +54,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         if (db.loadNote(noteId) == null) { finish(); return }
 
         setContentView(R.layout.activity_main)
-        
-        // 全量 findViewById 绑定
         rv = findViewById(R.id.recyclerView)
         textBar = findViewById(R.id.textActionBar)
         blockBar = findViewById(R.id.blockActionBar)
@@ -101,17 +97,19 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     }
 
     private fun forceShowKeyboard(editText: android.widget.EditText) {
-        if (!editText.isAttachedToWindow) {
-            editText.post { forceShowKeyboard(editText) }
-            return
-        }
-        val focused = editText.requestFocus()
-        if (!focused) return 
-        
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        editText.post {
+        editText.postDelayed({
+            if (!editText.isAttachedToWindow) return@postDelayed
+            editText.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
-        }
+            
+            // 手表端兜底：如果系统没响应，强制唤醒
+            editText.postDelayed({
+                if (!imm.isActive(editText)) {
+                    imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+                }
+            }, 200)
+        }, 400)
     }
 
     private fun safeNotifyItemChanged(position: Int) {
@@ -288,7 +286,13 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     }
 
     override fun onBlockSwipeLeft(position: Int) {
-        if (mode == Mode.EDITING || mode == Mode.BLOCK_MOVING) return
+        if (mode == Mode.BLOCK_MOVING) return
+        
+        // 修复：如果在编辑态左滑，先自动保存退出编辑
+        if (mode == Mode.EDITING) {
+            exitEditOrSelect()
+        }
+
         val b = adapter.blocks[position]
         if (mode == Mode.BLOCK_SELECTED && activeBlock?.id == b.id) { clearBlockSelection(); return }
         if (mode == Mode.TEXT_SELECTED) clearTextSelection()
