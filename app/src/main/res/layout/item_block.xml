@@ -40,7 +40,7 @@
             android:scrollHorizontally="false"
             android:scrollbars="none"
             android:textColor="#FFFFFF"
-            android:textIsSelectable="false"
+            android:textIsSelectable="true"
             android:textSize="15sp" />
     </FrameLayout>
 </FrameLayout>
