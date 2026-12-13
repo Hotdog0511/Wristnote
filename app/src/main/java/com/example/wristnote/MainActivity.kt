@@ -97,12 +97,15 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
-    // 核心修复：稳定弹起键盘，绝不闪退
+    // 核心修复：强制重启 InputConnection 并拉起键盘
     private fun forceShowKeyboard(editText: EditText) {
         editText.postDelayed({
             if (!editText.isAttachedToWindow) return@postDelayed
             editText.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            
+            // 关键代码：通知系统输入法，之前的连接作废，重新连到这个 EditText 上
+            imm.restartInput(editText)
             imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
         }, 250)
     }
@@ -113,11 +116,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
-    // 修复：千万不要在 onPause 里强行关闭键盘！
-    // 手表上系统键盘弹起会瞬间触发 Activity 的 onPause，此时如果关键盘，就会导致“弹起马上收回”
     override fun onPause() {
         super.onPause()
-        // 仅仅保存数据，不改变 UI 状态，不碰键盘
         saveNoteMeta()
     }
 
@@ -287,10 +287,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
     override fun onBlockSwipeLeft(position: Int) {
         if (mode == Mode.BLOCK_MOVING) return
-        
-        if (mode == Mode.EDITING) {
-            exitEditOrSelect()
-        }
+        if (mode == Mode.EDITING) exitEditOrSelect()
 
         val b = adapter.blocks[position]
         if (mode == Mode.BLOCK_SELECTED && activeBlock?.id == b.id) { clearBlockSelection(); return }
