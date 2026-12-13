@@ -31,7 +31,6 @@
             android:inputType="textMultiLine|textCapSentences"
             android:isScrollContainer="false"
             android:lineSpacingExtra="2dp"
-            android:longClickable="false"
             android:maxWidth="368dp"
             android:paddingStart="10dp"
             android:paddingTop="10dp"
