@@ -61,6 +61,10 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         undoText = findViewById(R.id.undoText)
         btnUndo = findViewById(R.id.btnUndo)
 
+        // 【修复】确保窗口能拿到焦点
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+
         rv.isVerticalFadingEdgeEnabled = true
         rv.setFadingEdgeLength((40 * resources.displayMetrics.density).toInt())
 
@@ -82,7 +86,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val isNewNote = data.size == 1 && data[0].content.isBlank()
 
         if (isNewNote) {
-            // 等列表布局完毕后，直接设置焦点并弹键盘。绝不用 notifyItemChanged。
+            // 延迟等待渲染完成，然后再申请焦点和键盘
             rv.postDelayed({
                 val holder = rv.findViewHolderForAdapterPosition(0) as? BlockAdapter.VH
                 if (holder != null) {
@@ -91,11 +95,24 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                     mode = Mode.EDITING
                     adapter.editingBlockId = data[0].id
                     holder.enterEdit(0)
-                    
-                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                    imm.showSoftInput(holder.text, InputMethodManager.SHOW_IMPLICIT)
+                    forceShowKeyboard(holder.text)
                 }
             }, 400)
+        }
+    }
+
+    // 真正稳定弹出键盘的方法
+    private fun forceShowKeyboard(editText: android.widget.EditText) {
+        editText.requestFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        editText.post {
+            imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun safeNotifyItemChanged(position: Int) {
+        if (position in adapter.blocks.indices) {
+            adapter.notifyItemChanged(position)
         }
     }
 
@@ -189,7 +206,8 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN) {
-            if (ev.y < 30f && mode != Mode.EDITING) return true
+            // 【修复】移除了原来硬编码的 ev.y < 30f，防止误吃顶部第一条笔记的点击
+            
             if (mode == Mode.BLOCK_MOVING) { confirmMove(); return true }
             if (mode == Mode.EDITING) {
                 val pos = hitPosition(ev.x, ev.y)
@@ -222,10 +240,11 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val textStr = et.text.toString()
         if (textStr.isEmpty()) return
         
-        val xIn = x - et.totalPaddingLeft
-        val yIn = y - et.totalPaddingTop
-        val line = layout.getLineForVertical(yIn.toInt().coerceAtLeast(0))
-        val offset = layout.getOffsetForHorizontal(line, xIn.coerceAtLeast(0f))
+        // 【修复】通过 coerceIn 防御坐标系越界
+        val xIn = (x - et.totalPaddingLeft).coerceIn(0f, layout.width.toFloat())
+        val yIn = (y - et.totalPaddingTop).coerceIn(0f, layout.height.toFloat())
+        val line = layout.getLineForVertical(yIn.toInt())
+        val offset = layout.getOffsetForHorizontal(line, xIn)
 
         var s = offset.coerceIn(0, textStr.length)
         while (s > 0 && textStr[s - 1].isLetterOrDigit()) s--
@@ -251,10 +270,12 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val h = rv.findViewHolderForAdapterPosition(position) as? BlockAdapter.VH ?: return
         val et = h.text
         val layout = et.layout ?: return
-        val xIn = x - et.totalPaddingLeft
-        val yIn = y - et.totalPaddingTop
-        val line = layout.getLineForVertical(yIn.toInt().coerceAtLeast(0))
-        val cursor = layout.getOffsetForHorizontal(line, xIn.coerceAtLeast(0f))
+        
+        // 【修复】通过 coerceIn 防御坐标系越界
+        val xIn = (x - et.totalPaddingLeft).coerceIn(0f, layout.width.toFloat())
+        val yIn = (y - et.totalPaddingTop).coerceIn(0f, layout.height.toFloat())
+        val line = layout.getLineForVertical(yIn.toInt())
+        val cursor = layout.getOffsetForHorizontal(line, xIn)
 
         val b = adapter.blocks[position]
         activeBlock = b; activePos = position; mode = Mode.EDITING
@@ -263,9 +284,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         h.bindStyle(b)
         
         hideBlockBar()
-        
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
+        forceShowKeyboard(et)
     }
 
     override fun onBlockSwipeLeft(position: Int) {
@@ -277,7 +296,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
         activeBlock = b; activePos = position; mode = Mode.BLOCK_SELECTED
         adapter.selectedBlockId = b.id
-        adapter.notifyItemChanged(position)
+        safeNotifyItemChanged(position)
         showBlockBar() 
         
         val isBlank = b.content.isBlank()
@@ -316,7 +335,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             val b = activeBlock ?: return@setOnClickListener
             b.isStruck = !b.isStruck
             dbExecutor.execute { db.updateBlock(b) }
-            adapter.notifyItemChanged(activePos)
+            safeNotifyItemChanged(activePos)
             findViewById<Button>(R.id.btnBlockStrike).text = if (b.isStruck) "取消划线" else "划线"
         }
 
@@ -332,9 +351,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             adapter.selectedBlockId = null
             adapter.editingBlockId = b.id
             holder.enterEdit(b.content.length)
-            
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(holder.text, InputMethodManager.SHOW_IMPLICIT)
+            forceShowKeyboard(holder.text)
         }
 
         findViewById<Button>(R.id.btnBlockMove).setOnClickListener {
@@ -343,7 +360,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             mode = Mode.BLOCK_MOVING
             adapter.movingBlockId = b.id
             adapter.selectedBlockId = null
-            adapter.notifyItemChanged(activePos)
+            safeNotifyItemChanged(activePos)
         }
 
         findViewById<Button>(R.id.btnBlockDelete).setOnClickListener {
@@ -388,7 +405,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                 b.content = textContent
                 dbExecutor.execute { db.updateBlock(b) }
             }
-            adapter.notifyItemChanged(pos)
+            safeNotifyItemChanged(pos)
         }
 
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -414,7 +431,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val currentBlock = adapter.blocks[position]
         currentBlock.content = lines.first()
         dbExecutor.execute { db.updateBlock(currentBlock) }
-        adapter.notifyItemChanged(position)
+        safeNotifyItemChanged(position)
 
         val newBlocks = mutableListOf<Block>()
         for (i in 1 until lines.size) {
@@ -437,7 +454,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             val h = rv.findViewHolderForAdapterPosition(pos) as? BlockAdapter.VH
             h?.text?.setSelection(0)
             h?.text?.clearFocus()
-            adapter.notifyItemChanged(pos)
+            safeNotifyItemChanged(pos)
         }
         textBar.visibility = View.GONE
         mode = Mode.BROWSE; activeBlock = null; activePos = -1
@@ -446,7 +463,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private fun clearBlockSelection() {
         if (mode == Mode.BLOCK_SELECTED) {
             val pos = activePos
-            if (pos in adapter.blocks.indices) adapter.notifyItemChanged(pos)
+            if (pos in adapter.blocks.indices) safeNotifyItemChanged(pos)
             hideBlockBar()
             adapter.selectedBlockId = null
             mode = Mode.BROWSE; activeBlock = null; activePos = -1
@@ -458,7 +475,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         adapter.blocks.forEachIndexed { i, b -> b.sortOrder = i }
         dbExecutor.execute { db.updateBlockSortOrders(adapter.blocks) }
         val pos = activePos
-        if (pos in adapter.blocks.indices) adapter.notifyItemChanged(pos)
+        if (pos in adapter.blocks.indices) safeNotifyItemChanged(pos)
         mode = Mode.BROWSE; activeBlock = null; activePos = -1
         hideBlockBar()
     }
