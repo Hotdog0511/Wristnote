@@ -39,7 +39,6 @@
             android:scrollHorizontally="false"
             android:scrollbars="none"
             android:textColor="#FFFFFF"
-            android:textIsSelectable="true"
             android:textCursorDrawable="@drawable/cursor_apple_blue"
             android:textSize="15sp" />
     </FrameLayout>
