@@ -148,10 +148,26 @@ class BlockAdapter(
             if (pos == RecyclerView.NO_POSITION) return true
             val curBlock = block ?: return true
 
-            // 【核心修复】编辑态直接放行，把所有点击、长按、选中、光标操作全交给系统 EditText 原生处理
             if (curBlock.id == editingBlockId) {
                 text.parent?.requestDisallowInterceptTouchEvent(true)
-                return false
+                if (e.actionMasked == MotionEvent.ACTION_UP) {
+                    if (longPressFired) {
+                        longPressFired = false
+                        return true
+                    }
+                    if (!text.isFocused) text.requestFocus()
+                    val layout = text.layout
+                    if (layout != null) {
+                        val xIn = e.x - text.totalPaddingLeft
+                        val yIn = e.y - text.totalPaddingTop
+                        val line = layout.getLineForVertical(yIn.toInt().coerceAtLeast(0))
+                        val offset = layout.getOffsetForHorizontal(line, xIn.coerceAtLeast(0f))
+                        text.setSelection(offset.coerceIn(0, text.text.length))
+                    }
+                    val imm = text.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                    imm.showSoftInput(text, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                }
+                return true 
             }
 
             when (e.actionMasked) {
