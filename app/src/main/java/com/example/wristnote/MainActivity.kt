@@ -85,12 +85,10 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         
         EditBlockDialog(this, originalBlock.content) { newText ->
             val sanitizedText = newText.replace("\r\n", "\n").trim('\n')
-            
             if (sanitizedText == originalBlock.content) {
                 adapter.notifyItemChanged(position)
                 return@EditBlockDialog
             }
-            
             if (sanitizedText.contains("\n")) {
                 splitBlockIfNeeded(position, sanitizedText)
             } else {
@@ -105,7 +103,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     private fun splitBlockIfNeeded(position: Int, text: String) {
         val rawLines = text.split("\n")
         val lines = mutableListOf<String>()
-        
         for (line in rawLines) {
             if (line.isBlank() && lines.isNotEmpty()) {
                 lines[lines.size - 1] = lines.last() + "\n"
@@ -113,7 +110,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                 lines.add(line)
             }
         }
-        
         if (lines.isEmpty()) return
         
         val currentBlock = adapter.blocks[position]
@@ -126,7 +122,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             newBlocks.add(b)
             dbExecutor.execute { db.insertBlock(b) }
         }
-        
         if (newBlocks.isNotEmpty()) {
             adapter.blocks.addAll(position + 1, newBlocks)
             adapter.notifyItemRangeInserted(position + 1, newBlocks.size)
@@ -137,7 +132,18 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
+    // ========== 接口回调 ==========
     override fun onTextClick(position: Int) {
+        openEditDialog(position)
+    }
+
+    override fun onTextLongPress(position: Int) {
+        // 长按直接弹出编辑，或者你可以改成其他逻辑
+        openEditDialog(position)
+    }
+
+    override fun onTextDoubleTap(position: Int) {
+        // 双击也弹出编辑
         openEditDialog(position)
     }
 
@@ -151,11 +157,11 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             showUndo(b, position)
             saveNoteMeta()
         }
-
         if (holder != null) holder.animateOut { performDelete() } else performDelete()
     }
 
     override fun onBlockSwipeLeft(position: Int) {}
+    // ==============================
 
     private fun showUndo(block: Block, pos: Int) {
         pendingUndoBlock = block
