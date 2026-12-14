@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -67,7 +66,7 @@ class NoteListAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (val item = getItem(position)) {
             is NoteListItem.Header -> (holder as HeaderVH).bind(item.text)
-            is NoteListItem.Row -> (holder as RowVH).bind(item, position)
+            is NoteListItem.Row -> (holder as RowVH).bind(item)
         }
     }
 
@@ -89,12 +88,12 @@ class NoteListAdapter(
         val card: FrameLayout = view.findViewById(R.id.noteCard)
         val title: TextView = view.findViewById(R.id.noteTitle)
         val meta: TextView = view.findViewById(R.id.noteMeta)
-        val divider: View = view.findViewById(R.id.noteDivider)
         val deleteLayer: FrameLayout = view.findViewById(R.id.noteDeleteLayer)
-        val iconDelete: ImageView = view.findViewById(R.id.noteDeleteIcon)
 
         private val density = view.resources.displayMetrics.density
         private val revealWidth = 72f * density
+        private var lastTopMargin = -1
+        private var lastBottomMargin = -1
 
         private var note: Note? = null
         private var downX = 0f
@@ -106,6 +105,14 @@ class NoteListAdapter(
 
         init {
             card.setOnTouchListener { _, e -> onTouch(e) }
+            
+            deleteLayer.setOnClickListener {
+                if (deleting) return@setOnClickListener
+                val n = note ?: return@setOnClickListener
+                deleting = true
+                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onDelete(n)
+            }
         }
 
         private fun onTouch(e: MotionEvent): Boolean {
@@ -152,12 +159,7 @@ class NoteListAdapter(
                     }
                     
                     if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
-                        if (initialTranslation < 0f && downX > card.width - revealWidth) {
-                            val n = note ?: return true
-                            deleting = true
-                            itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            onDelete(n)
-                        } else if (initialTranslation < 0f) {
+                        if (initialTranslation < 0f) {
                             closeSilently()
                         } else if (openedHolder != null) {
                             openedHolder?.closeSilently()
@@ -193,11 +195,16 @@ class NoteListAdapter(
             swipeContainer.animate().cancel()
         }
 
-        fun bind(item: NoteListItem.Row, pos: Int) {
+        fun bind(item: NoteListItem.Row) {
             note = item.note
             deleting = false
             swipeContainer.alpha = 1f
-            if (openedHolder !== this) card.translationX = 0f
+            
+            // 如果在滑动状态，不要暴力重置动画，防止闪屏
+            if (openedHolder !== this) {
+                card.translationX = 0f
+                openedHolder = null // 清除残留引用
+            }
             card.alpha = 1f
 
             title.text = item.note.title.ifBlank { "无标题" }
@@ -208,28 +215,26 @@ class NoteListAdapter(
             if (card.getTag(R.id.noteCard) != targetBgRes) {
                 card.setBackgroundResource(targetBgRes)
                 card.setTag(R.id.noteCard, targetBgRes)
-                if (!item.isRecentlyEdited) {
-                    card.alpha = 0.5f
-                    card.animate().alpha(1f).setDuration(200).start()
-                }
             }
-
-            divider.visibility = View.GONE
 
             val margin = (8 * density).toInt()
             val topMargin = if (item.isFirstToday) (16 * density).toInt() else margin
 
-            val lp = (card.layoutParams as? ViewGroup.MarginLayoutParams)
-            if (lp != null) {
-                lp.topMargin = topMargin
-                lp.bottomMargin = margin
-                card.layoutParams = lp
-            }
-            val dlp = (deleteLayer.layoutParams as? ViewGroup.MarginLayoutParams)
-            if (dlp != null) {
-                dlp.topMargin = topMargin
-                dlp.bottomMargin = margin
-                deleteLayer.layoutParams = dlp
+            // 🌟 核心优化：只有间距发生改变时才修改 layoutParams，避免无意义的 requestLayout 导致红闪
+            if (topMargin != lastTopMargin || margin != lastBottomMargin) {
+                lastTopMargin = topMargin
+                lastBottomMargin = margin
+                
+                (card.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+                    it.topMargin = topMargin
+                    it.bottomMargin = margin
+                    card.layoutParams = it
+                }
+                (deleteLayer.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+                    it.topMargin = topMargin
+                    it.bottomMargin = margin
+                    deleteLayer.layoutParams = it
+                }
             }
         }
     }
