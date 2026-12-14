@@ -7,6 +7,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -29,6 +30,8 @@ class BlockAdapter(
 
     interface Callbacks {
         fun onTextClick(position: Int)
+        fun onTextLongPress(position: Int)
+        fun onTextDoubleTap(position: Int)
         fun onBlockDelete(position: Int)
         fun onBlockSwipeLeft(position: Int)
     }
@@ -89,9 +92,41 @@ class BlockAdapter(
         private var isSwiped = false
         private var deleting = false
 
+        // 🌟 用 GestureDetector 替代手写 Handler，完美处理单击、双击、长按
+        private val gestureDetector = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                if (isSwiped) {
+                    container.animate().translationX(0f).setDuration(120).start()
+                    isSwiped = false
+                } else {
+                    callbacks.onTextClick(bindingAdapterPosition)
+                }
+                return true
+            }
+
+            override fun onLongPress(e: MotionEvent) {
+                if (!isSwiped) {
+                    itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    callbacks.onTextLongPress(bindingAdapterPosition)
+                }
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!isSwiped) {
+                    itemView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    callbacks.onTextDoubleTap(bindingAdapterPosition)
+                }
+                return true
+            }
+        })
+
         init {
             container.setOnTouchListener { _, e ->
                 if (deleting) return@setOnTouchListener true
+
+                // 将事件传递给手势探测器
+                gestureDetector.onTouchEvent(e)
+
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = e.x; downY = e.y
@@ -101,7 +136,7 @@ class BlockAdapter(
                     MotionEvent.ACTION_MOVE -> {
                         val dx = e.x - downX
                         val dy = e.y - downY
-                        if (!isSwiped && abs(dx) > 12f) {
+                        if (!isSwiped && abs(dx) > 15f) {
                             isSwiped = true
                             container.parent?.requestDisallowInterceptTouchEvent(true)
                         }
@@ -125,19 +160,12 @@ class BlockAdapter(
                             }
                             return@setOnTouchListener true
                         }
-                        if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
-                            if (initialTranslation < 0f) {
-                                container.animate().translationX(0f).setDuration(120).start()
-                            } else {
-                                callbacks.onTextClick(bindingAdapterPosition)
-                            }
-                            return@setOnTouchListener true
-                        }
                     }
                 }
                 return@setOnTouchListener true
             }
 
+            // 🌟 底层红区点击
             deleteLayer.setOnClickListener {
                 if (deleting) return@setOnClickListener
                 val pos = bindingAdapterPosition
