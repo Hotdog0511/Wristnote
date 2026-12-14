@@ -2,12 +2,12 @@ package com.example.wristnote
 
 import android.graphics.Color
 import android.graphics.Typeface
-import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -29,6 +29,7 @@ class BlockAdapter(
 
     interface Callbacks {
         fun onTextClick(position: Int)
+        fun onBlockDelete(position: Int)
         fun onBlockSwipeLeft(position: Int)
     }
 
@@ -46,15 +47,6 @@ class BlockAdapter(
         if (position < blocks.size) {
             notifyItemRangeChanged(position, blocks.size - position)
         }
-    }
-
-    fun moveBlock(from: Int, to: Int) {
-        if (from !in blocks.indices || to !in blocks.indices) return
-        val b = blocks.removeAt(from)
-        blocks.add(to, b)
-        notifyItemMoved(from, to)
-        notifyItemChanged(to)
-        if (from != to) notifyItemChanged(from)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -84,70 +76,90 @@ class BlockAdapter(
 
     inner class VH(view: View) : RecyclerView.ViewHolder(view) {
         val container: FrameLayout = view.findViewById(R.id.blockContainer)
+        val deleteLayer: FrameLayout = view.findViewById(R.id.blockDeleteLayer)
         val text: EditText = view.findViewById(R.id.blockText)
 
         private val density = view.resources.displayMetrics.density
-        private val swipeThreshold = 60f * density
+        private val revealWidth = 72f * density
 
         private var block: Block? = null
         private var downX = 0f
         private var downY = 0f
-        private var leftSwipeReady = false
-        private var dragged = false
+        private var initialTranslation = 0f
+        private var isSwiped = false
+        private var deleting = false
 
         init {
-            // 彻底禁用 EditText 的焦点能力，让它沦为一个可以滑动的 TextView
-            text.isFocusable = false
-            text.isFocusableInTouchMode = false
-            text.isLongClickable = false
-            text.isCursorVisible = false
-
-            text.setOnTouchListener { v, e ->
+            container.setOnTouchListener { _, e ->
+                if (deleting) return@setOnTouchListener true
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = e.x; downY = e.y
-                        leftSwipeReady = false; dragged = false
+                        initialTranslation = container.translationX
+                        isSwiped = false
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = e.x - downX
                         val dy = e.y - downY
-                        if (abs(dx) > 12) dragged = true
-                        
-                        val canSwipe = selectedBlockId == null && movingBlockId == null
-                        if (canSwipe && abs(dy) < 60f) {
-                            if (dx < 0f) {
-                                container.translationX = (dx * 0.4f).coerceIn(-24f * density, 0f)
-                                if (dx < -swipeThreshold) leftSwipeReady = true
-                            } else if (dx > 12f && abs(dx) > abs(dy)) {
-                                container.translationX = 0f
-                                return@setOnTouchListener true
+                        if (!isSwiped && abs(dx) > 12f) {
+                            isSwiped = true
+                            container.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        if (isSwiped) {
+                            if (abs(dy) > abs(dx) && abs(dy) > 15f && initialTranslation == 0f) {
+                                container.parent?.requestDisallowInterceptTouchEvent(false)
+                                return@setOnTouchListener false
                             }
+                            var newTranslation = initialTranslation + dx
+                            newTranslation = newTranslation.coerceIn(-revealWidth * 1.2f, 0f)
+                            container.translationX = newTranslation
+                            return@setOnTouchListener true
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (container.translationX < 0f) {
-                            container.animate().translationX(0f).setDuration(120).start()
-                            if (leftSwipeReady) {
-                                leftSwipeReady = false
-                                callbacks.onBlockSwipeLeft(bindingAdapterPosition)
-                                return@setOnTouchListener true
+                        if (isSwiped) {
+                            if (container.translationX < -revealWidth / 2f) {
+                                container.animate().translationX(-revealWidth).setDuration(120).start()
+                            } else {
+                                container.animate().translationX(0f).setDuration(120).start()
                             }
                             return@setOnTouchListener true
                         }
-                        if (!dragged && e.actionMasked == MotionEvent.ACTION_UP) {
-                            callbacks.onTextClick(bindingAdapterPosition)
+                        if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
+                            if (initialTranslation < 0f) {
+                                container.animate().translationX(0f).setDuration(120).start()
+                            } else {
+                                callbacks.onTextClick(bindingAdapterPosition)
+                            }
+                            return@setOnTouchListener true
                         }
                     }
                 }
-                true
+                return@setOnTouchListener true
             }
+
+            deleteLayer.setOnClickListener {
+                if (deleting) return@setOnClickListener
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    callbacks.onBlockDelete(pos)
+                }
+            }
+        }
+
+        fun animateOut(onEnd: () -> Unit) {
+            if (deleting) return
+            deleting = true
+            val w = container.width.toFloat().coerceAtLeast(1f)
+            container.animate().translationX(-w).alpha(0f).setDuration(220).withEndAction(onEnd).start()
         }
 
         fun bind(b: Block) {
             block = b
+            deleting = false
             container.translationX = 0f
             container.alpha = 1f
-            
             text.setText(buildSpanned(b), android.widget.TextView.BufferType.SPANNABLE)
             bindStyle(b)
         }
