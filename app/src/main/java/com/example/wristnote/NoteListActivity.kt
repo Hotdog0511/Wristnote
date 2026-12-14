@@ -58,11 +58,17 @@ class NoteListActivity : AppCompatActivity() {
         )
         rv.adapter = adapter
 
+        // 新建笔记
         btnAdd.setOnClickListener {
             dbExecutor.execute {
                 val id = db.createNote()
                 runOnUiThread { openNote(id) }
             }
+        }
+
+        // 🌟 进入回收站（已新增）
+        findViewById<View>(R.id.btnTrash).setOnClickListener {
+            startActivity(Intent(this, TrashActivity::class.java))
         }
 
         btnUndo.setOnClickListener { undoDelete() }
@@ -85,6 +91,7 @@ class NoteListActivity : AppCompatActivity() {
             val allNotes = db.loadNotesActive()
             val validNotes = ArrayList<Note>()
             
+            // 过滤掉没有任何内容的空笔记，并删除它们
             for (note in allNotes) {
                 val blocks = db.loadBlocks(note.id)
                 if (blocks.any { it.content.isNotBlank() }) {
