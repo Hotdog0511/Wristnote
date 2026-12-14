@@ -104,7 +104,8 @@ class NoteListAdapter(
         private val handler = Handler(Looper.getMainLooper())
 
         init {
-            card.setOnTouchListener { _, e -> onTouch(e) }
+            // 🌟 核心：事件全部交由父容器接收，完美模拟 Compose 的 Box
+            swipeContainer.setOnTouchListener { _, e -> onTouch(e) }
         }
 
         private fun onTouch(e: MotionEvent): Boolean {
@@ -126,12 +127,12 @@ class NoteListAdapter(
                             openedHolder?.closeSilently()
                             openedHolder = this
                         }
-                        card.parent?.requestDisallowInterceptTouchEvent(true)
+                        swipeContainer.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     
                     if (isSwiped) {
                         if (abs(dy) > abs(dx) && abs(dy) > 15f && initialTranslation == 0f) {
-                            card.parent?.requestDisallowInterceptTouchEvent(false)
+                            swipeContainer.parent?.requestDisallowInterceptTouchEvent(false)
                             return false
                         }
                         var newTranslation = initialTranslation + dx
@@ -151,11 +152,10 @@ class NoteListAdapter(
                     }
                     
                     if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
-                        // 修复：使用绝对坐标判断点击位置
+                        // 🌟 利用绝对 X 坐标判断点击区域
                         if (initialTranslation < 0f) {
-                            val absoluteX = e.x - card.translationX
-                            // 如果点击的绝对坐标在右上角 72dp 范围内，则视为点击垃圾桶
-                            if (absoluteX > card.width - revealWidth) {
+                            // 如果当前是划开状态，且点击位置在右侧红区
+                            if (e.x > swipeContainer.width - revealWidth) {
                                 val n = note ?: return true
                                 deleting = true
                                 itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
