@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.TextView
 
@@ -22,11 +23,8 @@ class EditBlockDialog(
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setContentView(R.layout.dialog_edit_block)
 
-        // 全屏显示
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         window?.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-        
-        // 核心：确保 Dialog 弹出时键盘自动弹起，且顶部留空不遮挡输入区
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
 
         val editText = findViewById<EditText>(R.id.editText)
@@ -36,9 +34,11 @@ class EditBlockDialog(
         editText.setText(initialText)
         editText.setSelection(editText.text.length)
 
-        // 自动获取焦点并弹键盘
         editText.postDelayed({
             editText.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.restartInput(editText)
+            imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
         }, 200)
 
         btnCancel.setOnClickListener { dismiss() }
