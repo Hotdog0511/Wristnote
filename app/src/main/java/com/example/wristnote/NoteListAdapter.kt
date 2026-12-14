@@ -105,14 +105,6 @@ class NoteListAdapter(
 
         init {
             card.setOnTouchListener { _, e -> onTouch(e) }
-            
-            deleteLayer.setOnClickListener {
-                if (deleting) return@setOnClickListener
-                val n = note ?: return@setOnClickListener
-                deleting = true
-                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onDelete(n)
-            }
         }
 
         private fun onTouch(e: MotionEvent): Boolean {
@@ -128,8 +120,13 @@ class NoteListAdapter(
                     val dx = e.x - downX
                     val dy = e.y - downY
                     
-                    if (!isSwiped && abs(dx) > 12f) {
+                    // 🌟 划出时立即收起其他项
+                    if (!isSwiped && abs(dx) > 15f && abs(dx) > abs(dy)) {
                         isSwiped = true
+                        if (openedHolder !== this) {
+                            openedHolder?.closeSilently()
+                            openedHolder = this
+                        }
                         card.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     
@@ -148,19 +145,24 @@ class NoteListAdapter(
                     if (isSwiped) {
                         if (card.translationX < -revealWidth / 2f) {
                             card.animate().translationX(-revealWidth).setDuration(120).start()
-                            if (openedHolder !== this) {
-                                openedHolder?.closeSilently()
-                                openedHolder = this
-                            }
                         } else {
                             closeSilently()
                         }
                         return true
                     }
                     
+                    // 🌟 统一点击判定
                     if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
                         if (initialTranslation < 0f) {
-                            closeSilently()
+                            // 如果已经划开，判断点击的是左边（卡片）还是右边（垃圾桶）
+                            if (e.x > card.width - revealWidth) {
+                                val n = note ?: return true
+                                deleting = true
+                                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                onDelete(n)
+                            } else {
+                                closeSilently()
+                            }
                         } else if (openedHolder != null) {
                             openedHolder?.closeSilently()
                         } else {
@@ -177,6 +179,7 @@ class NoteListAdapter(
             if (deleting) return
             card.animate().translationX(0f).setDuration(120).start()
             if (openedHolder === this) openedHolder = null
+            isSwiped = false
         }
 
         fun animateOut(onEnd: () -> Unit) {
@@ -200,10 +203,9 @@ class NoteListAdapter(
             deleting = false
             swipeContainer.alpha = 1f
             
-            // 如果在滑动状态，不要暴力重置动画，防止闪屏
             if (openedHolder !== this) {
                 card.translationX = 0f
-                openedHolder = null // 清除残留引用
+                isSwiped = false
             }
             card.alpha = 1f
 
@@ -220,11 +222,9 @@ class NoteListAdapter(
             val margin = (8 * density).toInt()
             val topMargin = if (item.isFirstToday) (16 * density).toInt() else margin
 
-            // 🌟 核心优化：只有间距发生改变时才修改 layoutParams，避免无意义的 requestLayout 导致红闪
             if (topMargin != lastTopMargin || margin != lastBottomMargin) {
                 lastTopMargin = topMargin
                 lastBottomMargin = margin
-                
                 (card.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
                     it.topMargin = topMargin
                     it.bottomMargin = margin
