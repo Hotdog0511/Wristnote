@@ -132,18 +132,15 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
-    // ========== 接口回调 ==========
     override fun onTextClick(position: Int) {
         openEditDialog(position)
     }
 
     override fun onTextLongPress(position: Int) {
-        // 长按直接弹出编辑，或者你可以改成其他逻辑
         openEditDialog(position)
     }
 
     override fun onTextDoubleTap(position: Int) {
-        // 双击也弹出编辑
         openEditDialog(position)
     }
 
@@ -161,7 +158,6 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
     }
 
     override fun onBlockSwipeLeft(position: Int) {}
-    // ==============================
 
     private fun showUndo(block: Block, pos: Int) {
         pendingUndoBlock = block
