@@ -2,12 +2,14 @@ package com.example.wristnote
 
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.util.TypedValue
-import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -15,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import kotlin.math.abs
 
@@ -27,6 +30,7 @@ class BlockAdapter(
     var movingBlockId: String? = null
 
     private val strikeRanges = HashMap<String, MutableList<IntRange>>()
+    var openedHolder: VH? = null
 
     interface Callbacks {
         fun onTextClick(position: Int)
@@ -63,6 +67,12 @@ class BlockAdapter(
 
     override fun getItemCount() = blocks.size
 
+    override fun onViewRecycled(holder: VH) {
+        super.onViewRecycled(holder)
+        holder.cancelPending()
+        if (openedHolder === holder) openedHolder = null
+    }
+
     private fun buildSpanned(block: Block): CharSequence {
         val sp = SpannableString(block.content)
         if (block.isStruck) {
@@ -90,56 +100,56 @@ class BlockAdapter(
         private var downY = 0f
         private var initialTranslation = 0f
         private var isSwiped = false
+        private var dragging = false
         private var deleting = false
-
-        // 🌟 用 GestureDetector 替代手写 Handler，完美处理单击、双击、长按
-        private val gestureDetector = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                if (isSwiped) {
-                    container.animate().translationX(0f).setDuration(120).start()
-                    isSwiped = false
-                } else {
-                    callbacks.onTextClick(bindingAdapterPosition)
-                }
-                return true
-            }
-
-            override fun onLongPress(e: MotionEvent) {
-                if (!isSwiped) {
-                    itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    callbacks.onTextLongPress(bindingAdapterPosition)
-                }
-            }
-
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (!isSwiped) {
-                    itemView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    callbacks.onTextDoubleTap(bindingAdapterPosition)
-                }
-                return true
-            }
-        })
+        private var lastTapTime = 0L
+        
+        private val handler = Handler(Looper.getMainLooper())
+        private var longPressRunnable: Runnable? = null
 
         init {
+            text.isFocusable = false
+            text.isFocusableInTouchMode = false
+            text.isLongClickable = false
+
             container.setOnTouchListener { _, e ->
                 if (deleting) return@setOnTouchListener true
-
-                // 将事件传递给手势探测器
-                gestureDetector.onTouchEvent(e)
-
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = e.x; downY = e.y
                         initialTranslation = container.translationX
                         isSwiped = false
+                        dragging = false
+                        
+                        // 启动长按计时
+                        longPressRunnable?.let { handler.removeCallbacks(it) }
+                        val runnable = Runnable {
+                            if (!isSwiped && !dragging && !deleting) {
+                                itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                callbacks.onTextLongPress(bindingAdapterPosition)
+                            }
+                        }
+                        longPressRunnable = runnable
+                        handler.postDelayed(runnable, 500L)
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = e.x - downX
                         val dy = e.y - downY
-                        if (!isSwiped && abs(dx) > 15f) {
+                        
+                        if (abs(dx) > 15f || abs(dy) > 15f) {
+                            dragging = true
+                            longPressRunnable?.let { handler.removeCallbacks(it) }
+                        }
+                        
+                        if (!isSwiped && abs(dx) > 15f && abs(dx) > abs(dy)) {
                             isSwiped = true
+                            if (openedHolder !== this) {
+                                openedHolder?.closeSilently()
+                                openedHolder = this
+                            }
                             container.parent?.requestDisallowInterceptTouchEvent(true)
                         }
+                        
                         if (isSwiped) {
                             if (abs(dy) > abs(dx) && abs(dy) > 15f && initialTranslation == 0f) {
                                 container.parent?.requestDisallowInterceptTouchEvent(false)
@@ -152,11 +162,40 @@ class BlockAdapter(
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        longPressRunnable?.let { handler.removeCallbacks(it) }
                         if (isSwiped) {
                             if (container.translationX < -revealWidth / 2f) {
                                 container.animate().translationX(-revealWidth).setDuration(120).start()
                             } else {
-                                container.animate().translationX(0f).setDuration(120).start()
+                                closeSilently()
+                            }
+                            return@setOnTouchListener true
+                        }
+                        
+                        // 统一判定点击
+                        if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
+                            if (initialTranslation < 0f) {
+                                if (e.x > container.width - revealWidth) {
+                                    if (!deleting) {
+                                        deleting = true
+                                        itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                        callbacks.onBlockDelete(bindingAdapterPosition)
+                                    }
+                                } else {
+                                    closeSilently()
+                                }
+                            } else if (openedHolder != null) {
+                                openedHolder?.closeSilently()
+                            } else {
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastTapTime < 300L) {
+                                    itemView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    callbacks.onTextDoubleTap(bindingAdapterPosition)
+                                    lastTapTime = 0L
+                                } else {
+                                    lastTapTime = now
+                                    callbacks.onTextClick(bindingAdapterPosition)
+                                }
                             }
                             return@setOnTouchListener true
                         }
@@ -164,31 +203,37 @@ class BlockAdapter(
                 }
                 return@setOnTouchListener true
             }
+        }
 
-            // 🌟 底层红区点击
-            deleteLayer.setOnClickListener {
-                if (deleting) return@setOnClickListener
-                val pos = bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION) {
-                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    callbacks.onBlockDelete(pos)
-                }
-            }
+        fun closeSilently() {
+            container.animate().translationX(0f).setDuration(120).start()
+            if (openedHolder === this) openedHolder = null
+            isSwiped = false
         }
 
         fun animateOut(onEnd: () -> Unit) {
             if (deleting) return
             deleting = true
+            handler.removeCallbacksAndMessages(null)
             val w = container.width.toFloat().coerceAtLeast(1f)
             container.animate().translationX(-w).alpha(0f).setDuration(220).withEndAction(onEnd).start()
+        }
+
+        fun cancelPending() {
+            handler.removeCallbacksAndMessages(null)
+            deleting = false
+            container.animate().cancel()
         }
 
         fun bind(b: Block) {
             block = b
             deleting = false
-            container.translationX = 0f
+            if (openedHolder !== this) {
+                container.translationX = 0f
+                isSwiped = false
+            }
             container.alpha = 1f
-            text.setText(buildSpanned(b), android.widget.TextView.BufferType.SPANNABLE)
+            text.setText(buildSpanned(b), TextView.BufferType.SPANNABLE)
             bindStyle(b)
         }
 
