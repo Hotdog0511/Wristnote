@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/swipeContainer"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:clipChildren="true"
@@ -8,6 +7,23 @@
     android:paddingTop="2dp"
     android:paddingEnd="6dp"
     android:paddingBottom="2dp">
+
+    <FrameLayout
+        android:id="@+id/blockDeleteLayer"
+        android:layout_width="72dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="@drawable/bg_delete_red"
+        android:clickable="true"
+        android:focusable="false">
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="center"
+            android:contentDescription="删除"
+            android:src="@drawable/ic_delete" />
+    </FrameLayout>
 
     <FrameLayout
         android:id="@+id/blockContainer"
@@ -25,8 +41,8 @@
             android:layout_height="wrap_content"
             android:background="@null"
             android:cursorVisible="false"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
             android:gravity="top|start"
             android:inputType="textMultiLine|textCapSentences"
             android:isScrollContainer="false"
@@ -39,7 +55,6 @@
             android:scrollHorizontally="false"
             android:scrollbars="none"
             android:textColor="#FFFFFF"
-            android:textCursorDrawable="@drawable/cursor_apple_blue"
             android:textSize="15sp" />
     </FrameLayout>
 </FrameLayout>
