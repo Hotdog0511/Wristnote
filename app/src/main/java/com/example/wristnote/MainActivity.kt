@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         if (data.isEmpty()) {
             db.insertBlock(Block(noteId = noteId, content = "", sortOrder = 0))
             data.addAll(db.loadBlocks(noteId))
+            // 新笔记直接弹窗
             rv.postDelayed({ openEditDialog(0) }, 300)
         }
         adapter = BlockAdapter(data, this)
@@ -79,52 +80,77 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
+    // ==========================================
+    // 🌟 核心融合：全屏编辑 + 物理切分逻辑
+    // ==========================================
     private fun openEditDialog(position: Int) {
         if (position !in adapter.blocks.indices) return
         val originalBlock = adapter.blocks[position]
         
         EditBlockDialog(this, originalBlock.content) { newText ->
+            // 1. 清理首尾多余的回车符
             val sanitizedText = newText.replace("\r\n", "\n").trim('\n')
+            
             if (sanitizedText == originalBlock.content) {
                 adapter.notifyItemChanged(position)
                 return@EditBlockDialog
             }
+            
+            // 2. 判断是否包含换行符，触发分块或常规保存
             if (sanitizedText.contains("\n")) {
                 splitBlockIfNeeded(position, sanitizedText)
             } else {
+                // 单行文本，常规保存
                 originalBlock.content = sanitizedText
                 dbExecutor.execute { db.updateBlock(originalBlock) }
                 adapter.notifyItemChanged(position)
             }
+            
+            // 3. 刷新笔记元数据（主界面的标题和预览）
             saveNoteMeta()
         }.show()
     }
 
+    // ==========================================
+    // 🌟 灵魂算法：库克级优雅的切分逻辑
+    // ==========================================
     private fun splitBlockIfNeeded(position: Int, text: String) {
         val rawLines = text.split("\n")
         val lines = mutableListOf<String>()
+        
         for (line in rawLines) {
             if (line.isBlank() && lines.isNotEmpty()) {
+                // 遇到空行，附加到上一个块，保留排版留白
                 lines[lines.size - 1] = lines.last() + "\n"
             } else if (line.isNotBlank() || lines.isEmpty()) {
                 lines.add(line)
             }
         }
+        
         if (lines.isEmpty()) return
         
+        // 更新当前块
         val currentBlock = adapter.blocks[position]
         currentBlock.content = lines.first()
         dbExecutor.execute { db.updateBlock(currentBlock) }
 
+        // 剩余文本生成新块
         val newBlocks = mutableListOf<Block>()
         for (i in 1 until lines.size) {
-            val b = Block(noteId = noteId, content = lines[i], sortOrder = currentBlock.sortOrder + i)
+            val b = Block(
+                noteId = noteId, 
+                content = lines[i], 
+                sortOrder = currentBlock.sortOrder + i
+            )
             newBlocks.add(b)
             dbExecutor.execute { db.insertBlock(b) }
         }
+        
+        // UI 局部刷新与重新排序
         if (newBlocks.isNotEmpty()) {
             adapter.blocks.addAll(position + 1, newBlocks)
             adapter.notifyItemRangeInserted(position + 1, newBlocks.size)
+            
             adapter.blocks.forEachIndexed { idx, b -> b.sortOrder = idx }
             dbExecutor.execute { db.updateBlockSortOrders(adapter.blocks) }
         } else {
@@ -132,6 +158,9 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         }
     }
 
+    // ==========================================
+    // 🌟 接口适配：全部指向全屏编辑
+    // ==========================================
     override fun onTextClick(position: Int) {
         openEditDialog(position)
     }
@@ -154,11 +183,21 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
             showUndo(b, position)
             saveNoteMeta()
         }
-        if (holder != null) holder.animateOut { performDelete() } else performDelete()
+
+        if (holder != null) {
+            holder.animateOut { performDelete() }
+        } else {
+            performDelete()
+        }
     }
 
-    override fun onBlockSwipeLeft(position: Int) {}
+    override fun onBlockSwipeLeft(position: Int) {
+        // 留空，当前左滑逻辑由 BlockAdapter 内部自行处理（滑出红区点按删除）
+    }
 
+    // ==========================================
+    // 🌟 撤销相关逻辑
+    // ==========================================
     private fun showUndo(block: Block, pos: Int) {
         pendingUndoBlock = block
         pendingUndoPos = pos
@@ -182,14 +221,19 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         val pos = pendingUndoPos
         undoHandler.removeCallbacks(hideUndoRunnable)
         dbExecutor.execute { db.restoreBlock(b.id) }
+        
         val safePos = pos.coerceIn(0, adapter.blocks.size)
         adapter.insertBlock(b.copy(isDeleted = false, deletedAt = null), safePos)
+        
         pendingUndoBlock = null
         hideUndo(clear = false)
         saveNoteMeta()
         Toast.makeText(this, "已撤销", Toast.LENGTH_SHORT).show()
     }
 
+    // ==========================================
+    // 🌟 生命周期与元数据保存
+    // ==========================================
     override fun onPause() {
         super.onPause()
         saveNoteMeta()
@@ -212,6 +256,9 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
         dbExecutor.shutdown()
     }
 
+    // ==========================================
+    // 🌟 侧键滚动逻辑
+    // ==========================================
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == 289 || code == 290) {
