@@ -1,6 +1,5 @@
 package com.example.wristnote
 
-import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -9,32 +8,28 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
+import android.view.animation.OvershootInterpolator
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
-    private enum class Mode { BROWSE, BLOCK_SELECTED, BLOCK_MOVING }
-
     private lateinit var rv: RecyclerView
     private lateinit var adapter: BlockAdapter
     private lateinit var db: WristnoteDbHelper
-    private lateinit var blockBar: View
     private lateinit var undoBar: View
     private lateinit var undoText: TextView
     private lateinit var btnUndo: TextView
 
     private var noteId: Long = 0L
-    private var mode = Mode.BROWSE
-    private var activeBlock: Block? = null
-    private var activePos = -1
     private var lastKeyTime = 0L
     private var pendingUndoBlock: Block? = null
+    private var pendingUndoPos = -1
 
     private val dbExecutor = Executors.newSingleThreadExecutor()
     private val undoHandler = Handler(Looper.getMainLooper())
@@ -49,55 +44,148 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
 
         setContentView(R.layout.activity_main)
         rv = findViewById(R.id.recyclerView)
-        blockBar = findViewById(R.id.blockActionBar)
         undoBar = findViewById(R.id.undoBar)
         undoText = findViewById(R.id.undoText)
         btnUndo = findViewById(R.id.btnUndo)
 
         rv.isVerticalFadingEdgeEnabled = true
         rv.setFadingEdgeLength((40 * resources.displayMetrics.density).toInt())
-
         rv.layoutManager = LinearLayoutManager(this)
-        rv.itemAnimator = null
+        rv.itemAnimator = DefaultItemAnimator().apply {
+            addDuration = 300; removeDuration = 300; moveDuration = 300; changeDuration = 300
+        }
         rv.setHasFixedSize(true)
 
         val data = db.loadBlocks(noteId).toMutableList()
         if (data.isEmpty()) {
             db.insertBlock(Block(noteId = noteId, content = "", sortOrder = 0))
             data.addAll(db.loadBlocks(noteId))
-            // 新笔记直接弹出编辑
             rv.postDelayed({ openEditDialog(0) }, 300)
         }
         adapter = BlockAdapter(data, this)
         rv.adapter = adapter
 
-        setupActionBars()
+        setupUndoButtonAnimation()
         btnUndo.setOnClickListener { undoBlockDelete() }
     }
 
-    private fun safeNotifyItemChanged(position: Int) {
-        if (position in adapter.blocks.indices) {
+    private fun setupUndoButtonAnimation() {
+        btnUndo.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.85f).scaleY(0.85f).setDuration(100).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(OvershootInterpolator(2f)).start()
+            }
+            false
+        }
+    }
+
+    private fun openEditDialog(position: Int) {
+        if (position !in adapter.blocks.indices) return
+        val originalBlock = adapter.blocks[position]
+        
+        EditBlockDialog(this, originalBlock.content) { newText ->
+            val sanitizedText = newText.replace("\r\n", "\n").trim('\n')
+            
+            if (sanitizedText == originalBlock.content) {
+                adapter.notifyItemChanged(position)
+                return@EditBlockDialog
+            }
+            
+            if (sanitizedText.contains("\n")) {
+                splitBlockIfNeeded(position, sanitizedText)
+            } else {
+                originalBlock.content = sanitizedText
+                dbExecutor.execute { db.updateBlock(originalBlock) }
+                adapter.notifyItemChanged(position)
+            }
+            saveNoteMeta()
+        }.show()
+    }
+
+    private fun splitBlockIfNeeded(position: Int, text: String) {
+        val rawLines = text.split("\n")
+        val lines = mutableListOf<String>()
+        
+        for (line in rawLines) {
+            if (line.isBlank() && lines.isNotEmpty()) {
+                lines[lines.size - 1] = lines.last() + "\n"
+            } else if (line.isNotBlank() || lines.isEmpty()) {
+                lines.add(line)
+            }
+        }
+        
+        if (lines.isEmpty()) return
+        
+        val currentBlock = adapter.blocks[position]
+        currentBlock.content = lines.first()
+        dbExecutor.execute { db.updateBlock(currentBlock) }
+
+        val newBlocks = mutableListOf<Block>()
+        for (i in 1 until lines.size) {
+            val b = Block(noteId = noteId, content = lines[i], sortOrder = currentBlock.sortOrder + i)
+            newBlocks.add(b)
+            dbExecutor.execute { db.insertBlock(b) }
+        }
+        
+        if (newBlocks.isNotEmpty()) {
+            adapter.blocks.addAll(position + 1, newBlocks)
+            adapter.notifyItemRangeInserted(position + 1, newBlocks.size)
+            adapter.blocks.forEachIndexed { idx, b -> b.sortOrder = idx }
+            dbExecutor.execute { db.updateBlockSortOrders(adapter.blocks) }
+        } else {
             adapter.notifyItemChanged(position)
         }
     }
 
-    // 弹出全屏编辑框
-    private fun openEditDialog(position: Int) {
-        if (position !in adapter.blocks.indices) return
-        val b = adapter.blocks[position]
-        EditBlockDialog(this, b.content) { newText ->
-            if (newText != b.content) {
-                b.content = newText
-                dbExecutor.execute { db.updateBlock(b) }
-                saveNoteMeta()
-            }
-            safeNotifyItemChanged(position)
-        }.show()
+    override fun onTextClick(position: Int) {
+        openEditDialog(position)
     }
 
-    override fun onTextClick(position: Int) {
-        if (mode == Mode.BLOCK_MOVING) return
-        openEditDialog(position)
+    override fun onBlockDelete(position: Int) {
+        val b = adapter.blocks.getOrNull(position) ?: return
+        val holder = rv.findViewHolderForAdapterPosition(position) as? BlockAdapter.VH
+        
+        val performDelete = {
+            adapter.removeBlock(position)
+            dbExecutor.execute { db.softDeleteBlock(b.id) }
+            showUndo(b, position)
+            saveNoteMeta()
+        }
+
+        if (holder != null) holder.animateOut { performDelete() } else performDelete()
+    }
+
+    override fun onBlockSwipeLeft(position: Int) {}
+
+    private fun showUndo(block: Block, pos: Int) {
+        pendingUndoBlock = block
+        pendingUndoPos = pos
+        undoText.text = "已删除"
+        undoBar.visibility = View.VISIBLE
+        undoBar.alpha = 0f
+        undoBar.animate().alpha(1f).setDuration(150).start()
+        undoHandler.removeCallbacks(hideUndoRunnable)
+        undoHandler.postDelayed(hideUndoRunnable, 5000L)
+    }
+
+    private fun hideUndo(clear: Boolean) {
+        undoBar.animate().alpha(0f).setDuration(150).withEndAction {
+            undoBar.visibility = View.GONE
+            if (clear) pendingUndoBlock = null
+        }.start()
+    }
+
+    private fun undoBlockDelete() {
+        val b = pendingUndoBlock ?: return
+        val pos = pendingUndoPos
+        undoHandler.removeCallbacks(hideUndoRunnable)
+        dbExecutor.execute { db.restoreBlock(b.id) }
+        val safePos = pos.coerceIn(0, adapter.blocks.size)
+        adapter.insertBlock(b.copy(isDeleted = false, deletedAt = null), safePos)
+        pendingUndoBlock = null
+        hideUndo(clear = false)
+        saveNoteMeta()
+        Toast.makeText(this, "已撤销", Toast.LENGTH_SHORT).show()
     }
 
     override fun onPause() {
@@ -130,184 +218,11 @@ class MainActivity : AppCompatActivity(), BlockAdapter.Callbacks {
                 val now = SystemClock.uptimeMillis()
                 if (now - lastKeyTime < 20L) return true
                 lastKeyTime = now
-                if (code == 289) handleSwipeUp() else handleSwipeDown()
+                if (code == 289) rv.smoothScrollBy(0, -60) else rv.smoothScrollBy(0, 60)
+                rv.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
             return true
         }
         return super.dispatchKeyEvent(event)
-    }
-
-    private fun handleSwipeUp() {
-        when (mode) {
-            Mode.BROWSE -> {
-                rv.smoothScrollBy(0, -60)
-                rv.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            }
-            Mode.BLOCK_MOVING -> shiftActiveBlock(-1)
-            else -> {}
-        }
-    }
-
-    private fun handleSwipeDown() {
-        when (mode) {
-            Mode.BROWSE -> {
-                rv.smoothScrollBy(0, 60)
-                rv.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            }
-            Mode.BLOCK_MOVING -> shiftActiveBlock(1)
-            else -> {}
-        }
-    }
-
-    private fun shiftActiveBlock(dir: Int) {
-        val from = activePos; val to = from + dir
-        if (from < 0 || to < 0 || to >= adapter.itemCount) {
-            rv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            return
-        }
-        adapter.moveBlock(from, to)
-        activePos = to
-        rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.action == MotionEvent.ACTION_DOWN) {
-            if (mode == Mode.BLOCK_MOVING) { confirmMove(); return true }
-            if (mode == Mode.BLOCK_SELECTED) {
-                val pos = hitPosition(ev.x, ev.y)
-                if (pos != -1 && pos != activePos) clearBlockSelection()
-            }
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    private fun hitPosition(x: Float, y: Float): Int {
-        val child = rv.findChildViewUnder(x, y) ?: return -1
-        return rv.getChildAdapterPosition(child)
-    }
-
-    override fun onBlockSwipeLeft(position: Int) {
-        if (mode == Mode.BLOCK_MOVING) return
-
-        val b = adapter.blocks[position]
-        if (mode == Mode.BLOCK_SELECTED && activeBlock?.id == b.id) { clearBlockSelection(); return }
-        if (mode == Mode.BLOCK_SELECTED) clearBlockSelection()
-
-        activeBlock = b; activePos = position; mode = Mode.BLOCK_SELECTED
-        adapter.selectedBlockId = b.id
-        safeNotifyItemChanged(position)
-        showBlockBar() 
-        
-        val isBlank = b.content.isBlank()
-        findViewById<Button>(R.id.btnBlockStrike).apply {
-            text = if (b.isStruck) "取消划线" else "划线"
-            visibility = if (isBlank) View.GONE else View.VISIBLE
-        }
-        findViewById<Button>(R.id.btnBlockMove).visibility = if (isBlank) View.GONE else View.VISIBLE
-    }
-
-    private fun showBlockBar() {
-        blockBar.visibility = View.VISIBLE
-        blockBar.alpha = 0f
-        blockBar.translationY = -50f * resources.displayMetrics.density
-        blockBar.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-    }
-
-    private fun hideBlockBar() {
-        if (blockBar.visibility == View.VISIBLE) {
-            blockBar.animate().alpha(0f).translationY(-50f * resources.displayMetrics.density).setDuration(150).setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { blockBar.visibility = View.GONE }.start()
-        }
-    }
-
-    private fun setupActionBars() {
-        findViewById<Button>(R.id.btnBlockStrike).setOnClickListener {
-            val b = activeBlock ?: return@setOnClickListener
-            b.isStruck = !b.isStruck
-            dbExecutor.execute { db.updateBlock(b) }
-            safeNotifyItemChanged(activePos)
-            findViewById<Button>(R.id.btnBlockStrike).text = if (b.isStruck) "取消划线" else "划线"
-        }
-
-        findViewById<Button>(R.id.btnBlockEdit).setOnClickListener {
-            if (activePos !in adapter.blocks.indices) return@setOnClickListener
-            hideBlockBar()
-            clearBlockSelection()
-            openEditDialog(activePos)
-        }
-
-        findViewById<Button>(R.id.btnBlockMove).setOnClickListener {
-            val b = activeBlock ?: return@setOnClickListener
-            hideBlockBar()
-            mode = Mode.BLOCK_MOVING
-            adapter.movingBlockId = b.id
-            adapter.selectedBlockId = null
-            safeNotifyItemChanged(activePos)
-        }
-
-        findViewById<Button>(R.id.btnBlockDelete).setOnClickListener {
-            val b = activeBlock ?: return@setOnClickListener
-            val pos = activePos
-            adapter.removeBlock(pos)
-            dbExecutor.execute { db.softDeleteBlock(b.id) }
-            showUndo(b)
-            clearBlockSelection()
-        }
-    }
-
-    private fun clearBlockSelection() {
-        if (mode == Mode.BLOCK_SELECTED) {
-            val pos = activePos
-            if (pos in adapter.blocks.indices) safeNotifyItemChanged(pos)
-            hideBlockBar()
-            adapter.selectedBlockId = null
-            mode = Mode.BROWSE; activeBlock = null; activePos = -1
-        }
-    }
-
-    private fun confirmMove() {
-        adapter.movingBlockId = null
-        adapter.blocks.forEachIndexed { i, b -> b.sortOrder = i }
-        dbExecutor.execute { db.updateBlockSortOrders(adapter.blocks) }
-        val pos = activePos
-        if (pos in adapter.blocks.indices) safeNotifyItemChanged(pos)
-        mode = Mode.BROWSE; activeBlock = null; activePos = -1
-        hideBlockBar()
-    }
-
-    private fun showUndo(block: Block) {
-        pendingUndoBlock = block
-        undoText.text = "已删除"
-        undoBar.visibility = View.VISIBLE
-        undoBar.alpha = 0f
-        undoBar.animate().alpha(1f).setDuration(150).start()
-        undoHandler.removeCallbacks(hideUndoRunnable)
-        undoHandler.postDelayed(hideUndoRunnable, 5000L)
-    }
-
-    private fun hideUndo(clear: Boolean) {
-        undoBar.animate().alpha(0f).setDuration(150).withEndAction {
-            undoBar.visibility = View.GONE
-            if (clear) pendingUndoBlock = null
-        }.start()
-    }
-
-    private fun undoBlockDelete() {
-        val b = pendingUndoBlock ?: return
-        undoHandler.removeCallbacks(hideUndoRunnable)
-        dbExecutor.execute { db.restoreBlock(b.id) }
-        val index = adapter.blocks.indexOfFirst { it.sortOrder > b.sortOrder }.let { if (it == -1) adapter.blocks.size else it }
-        adapter.insertBlock(b.copy(isDeleted = false, deletedAt = null), index)
-        pendingUndoBlock = null
-        hideUndo(clear = false)
-        Toast.makeText(this, "已撤销", Toast.LENGTH_SHORT).show()
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        when (mode) {
-            Mode.BLOCK_SELECTED -> clearBlockSelection()
-            Mode.BLOCK_MOVING -> confirmMove()
-            else -> super.onBackPressed()
-        }
     }
 }
