@@ -3,14 +3,14 @@
     android:id="@+id/noteSwipeContainer"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="#000000" 
     android:clipChildren="true">
 
-    <!-- 底层：红色删除区 -->
     <FrameLayout
         android:id="@+id/noteDeleteLayer"
-        android:layout_width="match_parent"
+        android:layout_width="72dp"
         android:layout_height="match_parent"
-        android:layout_marginStart="16dp"
+        android:layout_gravity="end"
         android:layout_marginEnd="16dp"
         android:background="@drawable/bg_delete_red"
         android:clickable="true"
@@ -20,13 +20,11 @@
             android:id="@+id/noteDeleteIcon"
             android:layout_width="22dp"
             android:layout_height="22dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="22dp"
+            android:layout_gravity="center"
             android:contentDescription="删除"
             android:src="@drawable/ic_delete" />
     </FrameLayout>
 
-    <!-- 顶层：笔记卡片 -->
     <FrameLayout
         android:id="@+id/noteCard"
         android:layout_width="match_parent"
@@ -66,13 +64,5 @@
                 android:textColor="#8E8E93"
                 android:textSize="12sp" />
         </LinearLayout>
-
-        <View
-            android:id="@+id/noteDivider"
-            android:layout_width="match_parent"
-            android:layout_height="0.5dp"
-            android:layout_gravity="bottom"
-            android:layout_marginStart="16dp"
-            android:background="#2C2C2E" />
     </FrameLayout>
 </FrameLayout>
