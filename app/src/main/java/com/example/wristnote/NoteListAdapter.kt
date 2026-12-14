@@ -120,7 +120,6 @@ class NoteListAdapter(
                     val dx = e.x - downX
                     val dy = e.y - downY
                     
-                    // 🌟 划出时立即收起其他项
                     if (!isSwiped && abs(dx) > 15f && abs(dx) > abs(dy)) {
                         isSwiped = true
                         if (openedHolder !== this) {
@@ -151,11 +150,12 @@ class NoteListAdapter(
                         return true
                     }
                     
-                    // 🌟 统一点击判定
                     if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
+                        // 修复：使用绝对坐标判断点击位置
                         if (initialTranslation < 0f) {
-                            // 如果已经划开，判断点击的是左边（卡片）还是右边（垃圾桶）
-                            if (e.x > card.width - revealWidth) {
+                            val absoluteX = e.x - card.translationX
+                            // 如果点击的绝对坐标在右上角 72dp 范围内，则视为点击垃圾桶
+                            if (absoluteX > card.width - revealWidth) {
                                 val n = note ?: return true
                                 deleting = true
                                 itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
