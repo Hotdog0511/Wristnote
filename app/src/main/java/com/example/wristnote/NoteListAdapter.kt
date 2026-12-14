@@ -1,5 +1,6 @@
 package com.example.wristnote
 
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
@@ -104,44 +105,53 @@ class NoteListAdapter(
         private val handler = Handler(Looper.getMainLooper())
 
         init {
-            // 🌟 核心：事件全部交由父容器接收，完美模拟 Compose 的 Box
-            swipeContainer.setOnTouchListener { _, e -> onTouch(e) }
+            itemView.setOnTouchListener { _, e -> onTouch(e) }
         }
 
         private fun onTouch(e: MotionEvent): Boolean {
             if (deleting) return true
+            
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x
                     downY = e.y
                     initialTranslation = card.translationX
                     isSwiped = false
+                    
+                    // 👇【修复1】：按下时立刻禁止 RecyclerView 拦截，把事件交给我们自己处理
+                    itemView.parent?.requestDisallowInterceptTouchEvent(true)
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - downX
                     val dy = e.y - downY
                     
-                    if (!isSwiped && abs(dx) > 15f && abs(dx) > abs(dy)) {
-                        isSwiped = true
-                        if (openedHolder !== this) {
-                            openedHolder?.closeSilently()
-                            openedHolder = this
+                    if (!isSwiped) {
+                        // 判定滑动意图
+                        if (abs(dy) > abs(dx) && abs(dy) > 15f) {
+                            // 如果判定为垂直滑动，立刻把事件还给 RecyclerView 去滚动
+                            itemView.parent?.requestDisallowInterceptTouchEvent(false)
+                            return false 
+                        } else if (abs(dx) > abs(dy) && abs(dx) > 15f) {
+                            // 如果判定为水平滑动，锁死事件
+                            isSwiped = true
+                            if (openedHolder !== this) {
+                                openedHolder?.closeSilently()
+                                openedHolder = this
+                            }
                         }
-                        swipeContainer.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     
                     if (isSwiped) {
-                        if (abs(dy) > abs(dx) && abs(dy) > 15f && initialTranslation == 0f) {
-                            swipeContainer.parent?.requestDisallowInterceptTouchEvent(false)
-                            return false
-                        }
                         var newTranslation = initialTranslation + dx
                         newTranslation = newTranslation.coerceIn(-revealWidth * 1.2f, 0f)
                         card.translationX = newTranslation
                         return true
                     }
                 }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    // 1. 如果发生了滑动，执行吸附逻辑
                     if (isSwiped) {
                         if (card.translationX < -revealWidth / 2f) {
                             card.animate().translationX(-revealWidth).setDuration(120).start()
@@ -151,21 +161,28 @@ class NoteListAdapter(
                         return true
                     }
                     
+                    // 2. 纯点击逻辑（没有发生明显的滑动）
                     if (abs(e.x - downX) < 15f && abs(e.y - downY) < 15f) {
-                        // 🌟 利用绝对 X 坐标判断点击区域
                         if (initialTranslation < 0f) {
-                            // 如果当前是划开状态，且点击位置在右侧红区
-                            if (e.x > swipeContainer.width - revealWidth) {
+                            // 卡片处于滑开状态，判断是否点在了红区
+                            val rect = Rect()
+                            deleteLayer.getGlobalVisibleRect(rect)
+                            
+                            // 👇【修复2】：直接获取红区在屏幕上的绝对坐标，不依赖数学公式
+                            if (rect.contains(e.rawX.toInt(), e.rawY.toInt())) {
                                 val n = note ?: return true
                                 deleting = true
                                 itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 onDelete(n)
                             } else {
+                                // 没点到红区，把卡片收回去
                                 closeSilently()
                             }
                         } else if (openedHolder != null) {
+                            // 当前是未滑开的卡片，但列表里有其他滑开的卡片，点击收起它们
                             openedHolder?.closeSilently()
                         } else {
+                            // 正常点击，进入编辑页
                             note?.let(onEdit)
                         }
                         return true
